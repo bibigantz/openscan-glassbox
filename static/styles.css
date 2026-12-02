@@ -97,6 +97,50 @@ html[dir="rtl"] table.data-table th, html[dir="rtl"] table.data-table td { text-
   border-radius: 999px;
 }
 
+.pwd-input {
+  background: var(--bg-code);
+  border: 1px solid var(--border);
+  color: var(--text);
+  padding: 8px 12px;
+  border-radius: 9px;
+  font-size: 13px;
+  width: 210px;
+}
+
+.src-path-badge {
+  display: inline-block;
+  background: rgba(129, 140, 248, 0.16);
+  color: #a5b4fc;
+  border: 1px solid rgba(129, 140, 248, 0.35);
+  border-radius: 6px;
+  padding: 2px 8px;
+  font-size: 11px;
+  margin-top: 4px;
+}
+
+.strings-box {
+  max-height: 320px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--bg-code);
+}
+
+.batch-progress {
+  height: 8px;
+  background: #1e293b;
+  border-radius: 999px;
+  overflow: hidden;
+  margin: 10px auto 0;
+  max-width: 460px;
+}
+.batch-progress-bar {
+  height: 100%;
+  background: linear-gradient(90deg, #0ea5e9, #22c55e);
+  width: 0%;
+  transition: width 0.2s;
+}
+
 code, pre, .mono {
   font-family: "Cascadia Code", "Fira Code", Consolas, "Courier New", monospace;
 }

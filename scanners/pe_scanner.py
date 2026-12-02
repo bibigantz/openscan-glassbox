@@ -221,9 +221,10 @@ def scan_pe(data: bytes, true_type: str) -> EngineResult:
                     ],
                 ))
 
-        # 5. Authenticode Digital Signature Check
+        # 5. Authenticode Digital Signature Check + Real PKCS#7 Signer Certificate Parsing
         sec_dir = pe.OPTIONAL_HEADER.DATA_DIRECTORY[pefile.DIRECTORY_ENTRY["IMAGE_DIRECTORY_ENTRY_SECURITY"]]
         has_signature = sec_dir.VirtualAddress != 0 and sec_dir.Size != 0
+        sig_info = None
         if not has_signature:
             findings.append(Finding(
                 check_id="PE-004",
@@ -235,6 +236,52 @@ def scan_pe(data: bytes, true_type: str) -> EngineResult:
                 evidence=[Evidence(label="Security Directory", value="VirtualAddress=0x0, Size=0")],
                 score_impact=5,
             ))
+        else:
+            # Parse WIN_CERTIFICATE -> PKCS#7 SignedData (offset + 8 skips dwLength, wRevision, wCertificateType)
+            try:
+                from cryptography.hazmat.primitives.serialization import pkcs7
+                sec_off = sec_dir.VirtualAddress
+                sec_len = sec_dir.Size
+                if sec_off + 8 < len(data):
+                    pkcs7_blob = data[sec_off + 8:min(len(data), sec_off + sec_len)]
+                    certs = pkcs7.load_der_pkcs7_certificates(pkcs7_blob)
+                    if certs:
+                        # Prefer leaf/publisher cert (usually first non-CA or first cert)
+                        leaf = certs[0]
+                        now_utc = datetime.datetime.now(tz=datetime.timezone.utc)
+                        nb = leaf.not_valid_before_utc if hasattr(leaf, "not_valid_before_utc") else leaf.not_valid_before.replace(tzinfo=datetime.timezone.utc)
+                        na = leaf.not_valid_after_utc if hasattr(leaf, "not_valid_after_utc") else leaf.not_valid_after.replace(tzinfo=datetime.timezone.utc)
+                        expired = now_utc > na
+                        sig_info = {
+                            "subject": leaf.subject.rfc4514_string(),
+                            "issuer": leaf.issuer.rfc4514_string(),
+                            "not_before": nb.strftime("%Y-%m-%d"),
+                            "not_after": na.strftime("%Y-%m-%d"),
+                            "expired": expired,
+                            "chain_length": len(certs),
+                        }
+                        findings.append(Finding(
+                            check_id="PE-SIGN-EXP" if expired else "PE-SIGN",
+                            engine="PE Executable Analysis",
+                            title=(
+                                f"Authenticode Signature Present (Certificate Expired {sig_info['not_after']})"
+                                if expired else f"Authenticode Signature Present ({sig_info['subject'][:80]})"
+                            ),
+                            severity="LOW" if expired else "INFO",
+                            category="Code Signing",
+                            description=(
+                                "Extracted the embedded Authenticode PKCS#7 certificate from the PE Security Directory."
+                            ),
+                            evidence=[
+                                Evidence(label="Publisher (Subject)", value=sig_info["subject"]),
+                                Evidence(label="Issuer", value=sig_info["issuer"]),
+                                Evidence(label="Validity", value=f"{sig_info['not_before']} -> {sig_info['not_after']} ({'EXPIRED' if expired else 'Valid'})"),
+                                Evidence(label="Certificate Chain", value=f"{len(certs)} certificate(s)"),
+                            ],
+                            score_impact=3 if expired else 0,
+                        ))
+            except Exception as sig_exc:
+                sig_info = {"parse_error": str(sig_exc)}
 
         # 6. TLS Callbacks
         if hasattr(pe, "DIRECTORY_ENTRY_TLS") and pe.DIRECTORY_ENTRY_TLS:
@@ -288,6 +335,7 @@ def scan_pe(data: bytes, true_type: str) -> EngineResult:
             "compile_time": compile_dt.isoformat(),
             "imphash": imphash,
             "signed": has_signature,
+            "signature_info": sig_info,
             "section_count": len(sections_info),
             "sections": sections_info,
             "import_count": len(imported_apis),

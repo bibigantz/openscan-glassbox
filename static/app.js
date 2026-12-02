@@ -1,4 +1,5 @@
 let currentReport = null;
+let batchReports = [];
 let activeSevFilter = "FAILURES";
 let currentLang = localStorage.getItem("openscan_lang") || "he";
 
@@ -7,22 +8,32 @@ const I18N = {
     lang_btn: "English",
     brand_sub: "סורק קבצים 100% אופליין ושקוף — לדעת בדיוק על מה הקובץ נפל",
     nav_scanner: "סורק קבצים",
-    nav_history: "היסטוריית סריקות",
+    nav_history: "היסטוריה",
+    nav_hashes: "Allowlist / Blocklist",
     nav_rules: "חוקי YARA",
     offline_badge: "100% אופליין",
     offline_tip: "אפס קריאות לרשת. הכל רץ מקומית על המחשב שלך.",
-    drop_title: "גרור לכאן כל קובץ או לחץ לבחירה לסריקה מלאה אופליין",
-    drop_desc: "מריץ 12 מנועי סריקה מקומיים ללא חיבור לאינטרנט. על כל התראה תקבל הסבר ברור, מיקום מדויק בבייטים (Offset), תצוגת Hex, מספרי שורות וחישוב ניקוד שקוף לחלוטין.",
-    browse_btn: "בחר קובץ לסריקה",
-    defender_toggle: "כלול גם סריקת Windows Defender מקומית (אופליין)",
+    drop_title: "גרור לכאן קובץ אחד, מספר קבצים או תיקייה שלמה לסריקה אופליין",
+    drop_desc: "מריץ 12 מנועי סריקה מקומיים + סריקה רקורסיבית בטוחה בזיכרון בתוך ארכיונים (ללא הרצת קוד!). על כל התראה תקבל הסבר ברור, מיקום מדויק בבייטים (Offset), תצוגת Hex וחישוב ניקוד שקוף.",
+    browse_btn: "בחר קבצים",
+    folder_btn: "בחר תיקייה שלמה",
+    pwd_ph: "סיסמה ל-ZIP מוצפן (אופציונלי)",
+    defender_toggle: "כלול Windows Defender (אופליין)",
     scanning: "מריץ מנועי סריקה מקומיים...",
+    batch_title: "סיכום סריקה מרובה (Batch)",
     risk_label: "סיכון / 100",
+    export_html: "ייצוא דוח HTML להדפסה / PDF",
     export_json: "ייצוא דוח JSON",
-    scan_another: "סרוק קובץ נוסף",
     card_identity: "זהות הקובץ, Hashes ומפת אנטרופיה",
+    btn_add_allow: "+ הוסף SHA256 ל-Allowlist",
+    btn_add_block: "+ הוסף SHA256 ל-Blocklist",
     entropy_map_lbl: "מפת אנטרופיה לפי מקטעים (אדום >= 7.2 = דחוס / מוצפן / ארוז)",
     card_score_math: "חישוב ניקוד שקוף (על מה ירד ציון?)",
+    card_tree: "עץ סריקה רקורסיבית בתוך הארכיון (בזיכרון בלבד)",
+    th_inner_path: "נתיב פנימי (עץ)",
     card_findings: "פירוט מדויק של כל הממצאים וההוכחות (Glass-Box)",
+    card_strings: "סייר מחרוזות (Strings Explorer — ASCII & UTF-16)",
+    strings_ph: "סנן מחרוזות (למשל http, cmd, dll)...",
     flt_failures: "כשלונות והתראות בלבד",
     flt_all: "כל הבדיקות",
     flt_pass: "עבר / מידע",
@@ -42,6 +53,7 @@ const I18N = {
     th_status: "סטטוס",
     th_time: "זמן",
     th_summary: "סיכום",
+    th_top_fail: "כשל עיקרי",
     card_pe: "מבנה Sections של קובץ PE",
     card_archive: "תוכן הארכיון",
     history_title: "היסטוריית סריקות מקומית (SQLite)",
@@ -52,6 +64,14 @@ const I18N = {
     th_verdict: "פסק דין",
     th_score: "ציון",
     th_actions: "פעולות",
+    hash_add_title: "הוספת SHA256 לרשימת Allowlist / Blocklist מקומית",
+    save_hash_btn: "שמור",
+    hash_list_title: "רשימת Hashes שמורים",
+    th_list_type: "סוג רשימה",
+    th_label: "תיאור",
+    community_title: "חבילת חוקי YARA קהילתיים (Neo23x0/signature-base)",
+    update_community_btn: "עדכן חוקים קהילתיים (דורש אינטרנט)",
+    community_desc: "המערכת כוללת כברירת מחדל מעל 95 חוקי YARA קהילתיים מאומתים בתיקיית rules/community/. בעמדה מנותקת (Air-Gap), עדכן במחשב מחובר והעתק את תיקיית rules/community/ ליד ה-EXE (ראה UPDATING_RULES.md).",
     add_rule_title: "הוספת חוק YARA מותאם אישית (מאומת בזמן אמת)",
     save_rule_btn: "אמת ושמור חוק YARA",
     kv_true_type: "סוג אמיתי",
@@ -71,34 +91,45 @@ const I18N = {
     view_report: "צפה בדוח",
     delete_btn: "מחק",
     no_history: "עדיין לא נסרקו קבצים.",
+    no_hashes: "אין עדיין Hashes ב-Allowlist או ב-Blocklist.",
     qs_MALICIOUS: (n) => `הקובץ נכשל ב-${n} בדיקות אבטחה ודורג כזדוני. אל תפתח או תריץ את הקובץ — עיין למטה בפירוט המדויק של כל כשל וההוכחה שלו.`,
     qs_SUSPICIOUS: (n) => `נמצאו ${n} ממצאים חשודים בקובץ. בדוק את ההוכחות המדויקות למטה לפני שתסמוך על הקובץ.`,
     qs_LOW: (n) => `נמצאו ${n} התראות ברמת סיכון נמוכה בלבד (למשל סוג קובץ או אינדיקטור מידעי).`,
     qs_CLEAN: () => `הקובץ עבר את כל מנועי הסריקה האופליין בצורה נקייה ללא ממצאים חשודים.`,
     showing_checks: (a, b) => `מציג ${a} מתוך ${b} בדיקות`,
-    scanning_file: (name, sz) => `סורק את "${name}" (${sz}) עם 12 מנועי האופליין...`,
+    scanning_file: (name, sz, idx, tot) => tot > 1 ? `סורק קובץ ${idx}/${tot}: "${name}" (${sz})...` : `סורק את "${name}" (${sz}) עם 12 מנועי האופליין...`,
     rule_saved: (name) => `החוק "${name}" אומת ונשמר בהצלחה!`,
   },
   en: {
     lang_btn: "עברית",
     brand_sub: "100% Offline, Open-Source Transparent File Scanner — Know Exactly What Failed",
     nav_scanner: "Scanner",
-    nav_history: "Scan History",
+    nav_history: "History",
+    nav_hashes: "Allowlist / Blocklist",
     nav_rules: "YARA Rules",
     offline_badge: "100% OFFLINE",
     offline_tip: "Zero external API calls. Everything runs locally on your machine.",
-    drop_title: "Drop any file here or click to run full Offline Glass-Box Analysis",
-    drop_desc: "Runs 12 local offline engines with zero internet required. Every alert shows exact byte offsets, Hex dumps, script line numbers, and transparent score math.",
-    browse_btn: "Choose File to Scan",
-    defender_toggle: "Include Local Windows Defender (Offline CLI)",
+    drop_title: "Drop one file, multiple files, or an entire folder for Offline Glass-Box Analysis",
+    drop_desc: "Runs 12 local offline engines + safe in-memory recursive archive scanning (never executes code!). Every alert shows exact byte offsets, Hex dumps, script lines, and transparent score math.",
+    browse_btn: "Choose Files",
+    folder_btn: "Choose Folder",
+    pwd_ph: "Encrypted ZIP password (optional)",
+    defender_toggle: "Include Windows Defender (Offline)",
     scanning: "Running offline engines...",
+    batch_title: "Batch Scan Summary",
     risk_label: "Risk / 100",
+    export_html: "Export Printable HTML / PDF",
     export_json: "Export JSON Report",
-    scan_another: "Scan Another File",
     card_identity: "File Identity, Hashes & Entropy Profile",
+    btn_add_allow: "+ Add SHA256 to Allowlist",
+    btn_add_block: "+ Add SHA256 to Blocklist",
     entropy_map_lbl: "Chunked Entropy Map (Red >= 7.2 = Packed / Encrypted)",
     card_score_math: "Transparent Score Breakdown (Why this score?)",
+    card_tree: "Recursive Archive Scan Tree (In-Memory Only)",
+    th_inner_path: "Inner Path (Tree)",
     card_findings: "Exact Findings & Failure Evidence (Glass-Box Breakdown)",
+    card_strings: "Strings Explorer (ASCII & UTF-16LE)",
+    strings_ph: "Filter strings (e.g. http, cmd, dll)...",
     flt_failures: "Failures Only",
     flt_all: "All Checks",
     flt_pass: "PASS / INFO",
@@ -118,6 +149,7 @@ const I18N = {
     th_status: "Status",
     th_time: "Time",
     th_summary: "Summary",
+    th_top_fail: "Top Alert",
     card_pe: "PE Sections Breakdown",
     card_archive: "Archive Contents Manifest",
     history_title: "Local Scan History (SQLite)",
@@ -128,6 +160,14 @@ const I18N = {
     th_verdict: "Verdict",
     th_score: "Score",
     th_actions: "Actions",
+    hash_add_title: "Add SHA256 to Local Allowlist / Blocklist",
+    save_hash_btn: "Save",
+    hash_list_title: "Saved SHA256 Entries",
+    th_list_type: "List Type",
+    th_label: "Label",
+    community_title: "Community YARA Ruleset (Neo23x0/signature-base)",
+    update_community_btn: "Update Community Rules (Needs Internet)",
+    community_desc: "Includes 95+ verified community YARA rules by default in rules/community/. On air-gapped machines, update on an online PC and copy rules/community/ next to the EXE (see UPDATING_RULES.md).",
     add_rule_title: "Add Custom YARA Rule (Validated Live)",
     save_rule_btn: "Validate & Save YARA Rule",
     kv_true_type: "True Type",
@@ -147,15 +187,84 @@ const I18N = {
     view_report: "View Report",
     delete_btn: "Delete",
     no_history: "No scans recorded yet.",
+    no_hashes: "No Allowlist or Blocklist hashes saved yet.",
     qs_MALICIOUS: (n) => `File failed ${n} security check(s) and is classified as MALICIOUS. Do not open or execute — inspect the exact evidence below.`,
     qs_SUSPICIOUS: (n) => `Detected ${n} suspicious finding(s). Review the exact evidence below before trusting this file.`,
     qs_LOW: (n) => `Only ${n} low-risk/policy notice(s) found.`,
     qs_CLEAN: () => `File passed all offline scanning engines cleanly with no suspicious indicators.`,
     showing_checks: (a, b) => `Showing ${a} of ${b} checks`,
-    scanning_file: (name, sz) => `Scanning "${name}" (${sz}) with 12 offline engines...`,
+    scanning_file: (name, sz, idx, tot) => tot > 1 ? `Scanning file ${idx}/${tot}: "${name}" (${sz})...` : `Scanning "${name}" (${sz}) with 12 offline engines...`,
     rule_saved: (name) => `Saved and compiled "${name}" successfully!`,
   },
 };
+
+// Plain-Hebrew explanations for findings by check_id so non-technical users understand WHY a file failed
+const HE_FINDINGS = {
+  "ID-001": { desc: "שם הקובץ מכיל תו Unicode נסתר (RLO) שמטעה את העין והופך את סיומת הקובץ כדי להסתיר קובץ הרצה.", rec: "אל תפתח את הקובץ. העבר לבידוד או מחק מיד." },
+  "ID-002": { desc: "לקובץ יש סיומת כפולה (למשל .pdf.exe) — טריק נפוץ להטעיית משתמשים ב-Windows כשהסיומות מוסתרות.", rec: "חשד גבוה להנדסה חברתית / נוזקה. אל תריץ." },
+  "ID-003": { desc: "אי-התאמה בין הסיומת של הקובץ לבין הבייטים האמיתיים בתחילת הקובץ (Magic Bytes) — הקובץ מתחזה לסוג אחר!", rec: "בדוק מדוע סוג הקובץ האמיתי שונה מהסיומת שלו." },
+  "ID-004": { desc: "סיומת הקובץ שייכת לקובץ הרצה, סקריפט או חבילה פעילה שמסוגלת להריץ קוד במערכת.", rec: "הרץ רק קבצים ממקור מוכר ומאומת." },
+  "ID-005": { desc: "נמצא מידע נוסף מודבק אחרי סוף הקובץ (Polyglot) המכיל חתימה של ארכיון או קובץ הרצה מוסתר.", rec: "חלץ ובדוק בנפרד את התוכן המודבק בסוף הקובץ." },
+  "ENT-001": { desc: "האנטרופיה של הקובץ גבוהה מאוד (מעל 7.2) — סימן מובהק לקובץ ארוז (Packed) או מוצפן כדי להקשות על זיהוי.", rec: "בדוק אם הקובץ ארוז בכלי כמו UPX/Themida או מכיל מטען מוצפן." },
+  "IOC-001": { desc: "נמצאו כתובות אינטרנט (URL) מקודדות בתוך הקובץ.", rec: "וודא שהדומיינים לגיטימיים וצפויים." },
+  "IOC-002": { desc: "נמצאו כתובות IP קבועות בתוך הקובץ — נוזקות משתמשות לעיתים קרובות ב-IP קשיח לתקשורת C2.", rec: "בדוק למי שייכות כתובות ה-IP." },
+  "IOC-003": { desc: "הקובץ מתייחס למפתחות Registry של הפעלה אוטומטית ב-Windows (Persistence) כדי לשרוד אתחול.", rec: "וודא מדוע הקובץ ניגש למפתחות Startup ב-Registry." },
+  "IOC-004": { desc: "הקובץ מזכיר כלי מערכת של Windows (כגון PowerShell, cmd, certutil, mshta) המנוצלים לעיתים קרובות להרצת נוזקות.", rec: "בדוק את ההקשר סביב הפקודות בממצא." },
+  "IOC-005": { desc: "נמצא מטען מקודד ב-Base64 שפוענח בהצלחה לפקודות קריאות או לקובץ הרצה מוסתר.", rec: "בחן את התוכן המפוענח בזהירות לפני שימוש." },
+  "PE-001": { desc: "לקובץ ה-EXE/DLL יש שמות Sections של כלי אריזה/הסתרה (Packers כמו UPX, Themida, VMProtect).", rec: "פרוס (Unpack) בסביבה מבודדת וסרוק מחדש." },
+  "PE-002": { desc: "נמצא מקטע זיכרון שהוא גם ניתן לכתיבה וגם להרצה (RWX) — דפוס נפוץ ב-Shellcode ובקוד שמשנה את עצמו.", rec: "חשוד מאוד — נתח בסביבה מבודדת." },
+  "PE-003": { desc: "מקטע אחד או יותר ב-PE הוא בעל אנטרופיה גבוהה מאוד (קוד מוצפן או דחוס).", rec: "בדוק האם הקובץ ארוז." },
+  "PE-004": { desc: "קובץ ההרצה אינו חתום דיגיטלית (ללא חתימת Authenticode).", rec: "אמת את מקור הקובץ לפני הרצה." },
+  "PE-SIGN": { desc: "חולצה תעודת החתימה הדיגיטלית (Authenticode) מתוך הקובץ — ניתן לראות למטה את שם החותם, המנפיק והתוקף." },
+  "PE-SIGN-EXP": { desc: "קיימת חתימה דיגיטלית אך תעודת החותם פגת תוקף.", rec: "אמת שהקובץ עדכני וממקור מהימן." },
+  "OFF-001": { desc: "מסמך ה-Office מכיל מאקרו VBA מוטמע (כולל טריגרים אוטומטיים או פקודות הרצה).", rec: "אל תאפשר מאקרו במסמך זה לפני בדיקת הקוד." },
+  "OFF-101": { desc: "מסמך ה-OOXML מכיל קובץ מאקרו (vbaProject.bin) שמסוגל להריץ קוד בפתיחה.", rec: "בדוק את קוד המאקרו בסביבה מבודדת." },
+  "OFF-102": { desc: "המסמך מפנה לתבנית מרוחקת או פרוטוקול מסוכן (כמו Remote Template Injection / Follina) שיכול להוריד נוזקה אוטומטית.", rec: "חסום והעבר לבידוד מיד." },
+  "OFF-106": { desc: "נמצאה פקודת DDE / DDEAUTO המאפשרת להריץ פקודות מערכת מתוך מסמך Office גם ללא מאקרו.", rec: "חסום את המסמך." },
+  "MSI-001": { desc: "חבילת ההתקנה (.msi) מכילה הפניות להרצת PowerShell / cmd / VBScript בתוך CustomAction.", rec: "בדוק את טבלת ה-CustomAction לפני התקנה." },
+  "PDF-001": { desc: "קובץ ה-PDF מכיל קוד JavaScript מוטמע — וקטור נפוץ לניצול חולשות ופישינג.", rec: "בדוק את אובייקט ה-JavaScript ב-Offset המצוין." },
+  "PDF-002": { desc: "קובץ ה-PDF מכיל פעולת /Launch המנסה להפעיל תוכנית חיצונית במחשב.", rec: "אל תפתח — חסום מיד." },
+  "PDF-003": { desc: "קובץ ה-PDF מוגדר להריץ פעולה אוטומטית (/OpenAction) מיד בעת הפתיחה.", rec: "בדוק מה הפעולה האוטומטית עושה לפני פתיחה." },
+  "PDF-OBF": { desc: "ה-PDF משתמש בקידוד Hex מכוון בתוך מילות מפתח (כמו /J#61vaScript) כדי לחמוק מסורקי אבטחה.", rec: "סימן מובהק להסתרה זדונית — חסום." },
+  "ARC-001": { desc: "הארכיון מכיל נתיבי קבצים זדוניים עם '../' (מתקפת Zip-Slip) שיכולים לדרוס קבצי מערכת בחילוץ.", rec: "אל תחלץ את הארכיון בשום אופן!" },
+  "ARC-002": { desc: "יחס הדחיסה של הארכיון חריג מאוד (חשד לפצצת ZIP שעלולה למלא את הדיסק או הזיכרון).", rec: "חסום ואל תחלץ." },
+  "ARC-003": { desc: "הארכיון מכיל קבצים מוצפנים בסיסמה. הזן סיסמה בשדה למעלה כדי לסרוק גם את תוכנם.", rec: "הזן סיסמה וסרוק מחדש, או חסום ארכיון מוצפן ממקור לא מוכר." },
+  "ARC-004": { desc: "בתוך הארכיון נמצאים קבצי הרצה או סקריפטים (ראה גם את עץ הסריקה הרקורסיבית למעלה).", rec: "בדוק כל קובץ פנימי לפני חילוץ." },
+  "SCR-001": { desc: "הסקריפט מריץ פקודת PowerShell מקודדת ב-Base64 כדי להסתיר את הפעולה האמיתית.", rec: "פענח ובדוק את הפקודה לפני הרצה." },
+  "SCR-002": { desc: "הסקריפט מבצע הרצת קוד דינמית בזיכרון (Invoke-Expression / IEX / eval).", rec: "בדוק את הקוד המורץ בשורות המסומנות." },
+  "SCR-003": { desc: "הסקריפט מוריד קבצים או קוד משרת מרוחק (Download Cradle).", rec: "וודא את מקור ההורדה לפני הרצה." },
+  "SCR-004": { desc: "הסקריפט מנסה לעקוף את מנגנון ההגנה AMSI או להשבית את Windows Defender!", rec: "זדוני — חסום מיד." },
+  "SCR-007": { desc: "פקודות למחיקת גיבויי Shadow Copies — התנהגות קלאסית של תוכנת כופר (Ransomware)!", rec: "חסום ובודד מיד!" },
+  "SCR-008": { desc: "זוהתה תבנית של Reverse Shell או הרצה ישירה של קוד מהרשת לתוך Shell.", rec: "זדוני — חסום מיד." },
+  "SCR-WEB-001": { desc: "קובץ HTML או תמונת SVG מכילים קוד JavaScript פעיל / תגיות script (סכנת XSS ופישינג).", rec: "אל תפתח בדפדפן עם הרשאות רגישות." },
+  "SCR-JSP-001": { desc: "קובץ ה-JSP מריץ פקודות מערכת הפעלה בצד השרת — דפוס קלאסי של Webshell!", rec: "חשד חמור לפריצה — בודד מיד." },
+  "SCR-YAML-001": { desc: "קובץ ה-YAML מכיל תגיות Deserialization מסוכנות שמאפשרות הרצת קוד מרוחקת (RCE).", rec: "אל תטען קובץ זה עם yaml.load לא בטוח." },
+  "KEY-001": { desc: "נמצא מפתח קריפטוגרפי פרטי חשוף בתוך הקובץ! כל מי שמחזיק בקובץ יכול להתחזות או לפענח תעבורה.", rec: "אל תשתף קובץ זה והחלף (Rotate) את המפתח מיד." },
+  "PCAP-001": { desc: "בקובץ הקלטת הרשת (PCAP) נמצאו סיסמאות או הרשאות Basic Auth לא מוצפנות (Cleartext).", rec: "החלף את הסיסמאות החשופות ועבור לפרוטוקולים מוצפנים." },
+  "PYC-001": { desc: "בניתוח סטטי של קובץ ה-Bytecode (.pyc, ללא הרצה) נמצאו קריאות לפקודות מערכת או eval/exec.", rec: "בדוק את קוד המקור המקורי לפני ייבוא המודול." },
+  "CHM-001": { desc: "קובץ העזרה (.chm) מכיל הפניות ל-ShortCut/ActiveX להרצת cmd או PowerShell בפתיחה.", rec: "אל תפתח קבצי CHM ממקור לא מהימן." },
+  "ISO-001": { desc: "קובץ ה-ISO מכיל הפניות לקבצי הרצה או קיצורי דרך (.lnk/.exe/AUTORUN) — שיטה נפוצה לעקיפת Mark-of-the-Web.", rec: "אל תעגון (Mount) קובץ זה מחוץ לסביבה מבודדת." },
+  "HASH-BLOCK": { desc: "ה-SHA256 של הקובץ מופיע ברשימת החסימה המקומית שלך (Blocklist).", rec: "חסום בהתאם למדיניות הארגונית." },
+  "HASH-ALLOW": { desc: "ה-SHA256 של הקובץ מופיע ברשימת ההיתרים המקומית שלך (Allowlist). הציון אופס ל-0 אך כל הממצאים הטכניים עדיין מוצגים בשקיפות." },
+};
+
+function getHeOverride(f) {
+  if (currentLang !== "he") return null;
+  if (HE_FINDINGS[f.check_id]) return HE_FINDINGS[f.check_id];
+  if (f.check_id && f.check_id.startsWith("YARA-")) {
+    return {
+      desc: `הקובץ תאם לחוק YARA בשם "${f.check_id.slice(5)}". ראה למטה את המחרוזות המדויקות, ה-Offset וה-Hex Dump שגרמו להתאמה.`,
+      rec: "בדוק את המחרוזות שהותאמו ואת ה-Hex Dump כדי לאמת אם מדובר בזיהוי אמיתי.",
+    };
+  }
+  if (f.check_id && f.check_id.startsWith("PE-IMP-")) {
+    return {
+      desc: "קובץ ההרצה מייבא פונקציות Windows API רגישות המשמשות לעיתים קרובות בנוזקות (כגון הזרקת קוד, גניבת סיסמאות או Anti-Debug).",
+      rec: "וודא שזהו כלי לגיטימי שזקוק לפונקציות אלה.",
+    };
+  }
+  return null;
+}
 
 function t(key) {
   return (I18N[currentLang] && I18N[currentLang][key]) || I18N.en[key] || key;
@@ -178,8 +287,10 @@ function applyLanguage() {
     el.title = t(el.getAttribute("data-i18n-title"));
   });
 
+  if (batchReports.length > 1) renderBatchTable();
   if (currentReport) renderReport(currentReport);
   if (document.getElementById("view-history").classList.contains("active")) loadHistory();
+  if (document.getElementById("view-hashes").classList.contains("active")) loadHashes();
 }
 
 document.getElementById("lang-toggle-btn").addEventListener("click", () => {
@@ -198,7 +309,7 @@ function esc(str) {
 }
 
 function fmtBytes(bytes) {
-  if (bytes === 0) return "0 B";
+  if (!bytes) return "0 B";
   const k = 1024;
   const sizes = ["B", "KB", "MB", "GB"];
   const i = Math.min(sizes.length - 1, Math.floor(Math.log(bytes) / Math.log(k)));
@@ -222,22 +333,27 @@ function switchView(view) {
   document.querySelectorAll(".nav-btn").forEach((b) => b.classList.toggle("active", b.dataset.view === view));
   document.querySelectorAll(".view-section").forEach((s) => s.classList.toggle("active", s.id === `view-${view}`));
   if (view === "history") loadHistory();
+  if (view === "hashes") loadHashes();
   if (view === "rules") loadRules();
 }
 
-// Upload & Drag/Drop
+// Upload, Multi-File, Folder & Drag/Drop
 const dropzone = document.getElementById("dropzone");
 const fileInput = document.getElementById("file-input");
-const browseBtn = document.getElementById("browse-btn");
+const folderInput = document.getElementById("folder-input");
 const loader = document.getElementById("loader");
 const errorBanner = document.getElementById("error-banner");
 
-browseBtn.addEventListener("click", (e) => {
+document.getElementById("browse-btn").addEventListener("click", (e) => {
   e.stopPropagation();
   fileInput.click();
 });
+document.getElementById("folder-btn").addEventListener("click", (e) => {
+  e.stopPropagation();
+  folderInput.click();
+});
 dropzone.addEventListener("click", (e) => {
-  if (e.target.closest(".toggle-label")) return;
+  if (e.target.closest(".toggle-label") || e.target.closest("input") || e.target.closest("button")) return;
   fileInput.click();
 });
 dropzone.addEventListener("dragover", (e) => {
@@ -249,39 +365,100 @@ dropzone.addEventListener("drop", (e) => {
   e.preventDefault();
   dropzone.classList.remove("dragover");
   if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-    uploadAndScan(e.dataTransfer.files[0]);
+    uploadAndScanBatch(Array.from(e.dataTransfer.files));
   }
 });
 fileInput.addEventListener("change", () => {
   if (fileInput.files && fileInput.files.length > 0) {
-    uploadAndScan(fileInput.files[0]);
+    uploadAndScanBatch(Array.from(fileInput.files));
     fileInput.value = "";
   }
 });
-document.getElementById("scan-another-btn").addEventListener("click", () => {
-  window.scrollTo({ top: 0, behavior: "smooth" });
-  fileInput.click();
+folderInput.addEventListener("change", () => {
+  if (folderInput.files && folderInput.files.length > 0) {
+    uploadAndScanBatch(Array.from(folderInput.files));
+    folderInput.value = "";
+  }
 });
 
-async function uploadAndScan(file) {
+async function uploadAndScanBatch(files) {
   errorBanner.style.display = "none";
   loader.classList.add("active");
-  document.getElementById("loader-text").textContent = I18N[currentLang].scanning_file(file.name, fmtBytes(file.size));
+  batchReports = [];
+  const progWrap = document.getElementById("batch-progress-wrap");
+  const progBar = document.getElementById("batch-progress-bar");
+  progWrap.style.display = files.length > 1 ? "block" : "none";
+  progBar.style.width = "0%";
 
-  const fd = new FormData();
-  fd.append("file", file);
-  fd.append("enable_defender", document.getElementById("enable-defender").checked ? "true" : "false");
+  const pwd = document.getElementById("archive-password").value || "";
+  const defEnabled = document.getElementById("enable-defender").checked ? "true" : "false";
 
   try {
-    const res = await fetch("/api/scan", { method: "POST", body: fd });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || "Scan request failed");
-    renderReport(data);
+    for (let i = 0; i < files.length; i++) {
+      const f = files[i];
+      document.getElementById("loader-text").textContent =
+        I18N[currentLang].scanning_file(f.webkitRelativePath || f.name, fmtBytes(f.size), i + 1, files.length);
+      progBar.style.width = `${Math.round(((i) / files.length) * 100)}%`;
+
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("enable_defender", defEnabled);
+      if (pwd) fd.append("archive_password", pwd);
+
+      const res = await fetch("/api/scan", { method: "POST", body: fd });
+      const data = await res.json();
+      if (!res.ok) throw new Error(`${f.name}: ${data.error || "Scan failed"}`);
+      batchReports.push(data);
+    }
+    progBar.style.width = "100%";
+
+    if (batchReports.length > 1) {
+      document.getElementById("batch-card").style.display = "block";
+      renderBatchTable();
+      // Auto-select the highest-risk file to display below
+      const worst = [...batchReports].sort((a, b) => b.risk_score - a.risk_score)[0];
+      renderReport(worst);
+    } else if (batchReports.length === 1) {
+      document.getElementById("batch-card").style.display = "none";
+      renderReport(batchReports[0]);
+    }
   } catch (err) {
     errorBanner.textContent = "Error: " + err.message;
     errorBanner.style.display = "block";
   } finally {
     loader.classList.remove("active");
+  }
+}
+
+function renderBatchTable() {
+  const mal = batchReports.filter((r) => r.verdict === "MALICIOUS").length;
+  const susp = batchReports.filter((r) => r.verdict === "SUSPICIOUS").length;
+  const clean = batchReports.length - mal - susp;
+  document.getElementById("batch-stats").textContent =
+    `${batchReports.length} files | MALICIOUS: ${mal} | SUSPICIOUS: ${susp} | CLEAN/LOW: ${clean}`;
+
+  document.getElementById("batch-tbody").innerHTML = batchReports
+    .map((r, i) => {
+      const vKey = r.verdict.split(" ")[0];
+      const fi = r.file_info || {};
+      const topFail = (r.findings || []).find((f) => f.severity !== "PASS" && f.severity !== "INFO");
+      return `
+        <tr>
+          <td class="ltr-block"><strong>${esc(fi.filename)}</strong></td>
+          <td style="font-size:12px;" class="ltr-block">${esc(fi.true_description || fi.true_type)}</td>
+          <td><span class="verdict-badge vb-${vKey}" style="font-size:11px;">${esc(t("verdict_" + vKey))}</span></td>
+          <td class="mono ltr-block"><strong>${r.risk_score}/100</strong></td>
+          <td style="font-size:12px; color:var(--text-muted);" class="ltr-block">${topFail ? esc(topFail.title) : "—"}</td>
+          <td><button class="copy-btn" onclick="selectBatchReport(${i})">${esc(t("view_report"))}</button></td>
+        </tr>`;
+    })
+    .join("");
+}
+
+function selectBatchReport(idx) {
+  if (batchReports[idx]) {
+    renderReport(batchReports[idx]);
+    document.getElementById("report-wrap").scrollIntoView({ behavior: "smooth" });
   }
 }
 
@@ -294,16 +471,14 @@ function renderReport(report) {
   const counts = report.severity_counts || {};
   const failCount = (counts.CRITICAL || 0) + (counts.HIGH || 0) + (counts.MEDIUM || 0) + (counts.LOW || 0);
 
-  // Quick Summary Banner
+  // Quick Summary
   const qs = document.getElementById("quick-summary");
   qs.className = `quick-summary qs-${vKey}`;
   const qsFn = I18N[currentLang][`qs_${vKey}`] || I18N[currentLang].qs_CLEAN;
   qs.innerHTML = `<strong>${esc(t("verdict_" + vKey))}:</strong> ${esc(qsFn(failCount))}`;
 
   // Verdict Banner
-  const banner = document.getElementById("verdict-banner");
-  banner.className = `verdict-banner v-${vKey}`;
-
+  document.getElementById("verdict-banner").className = `verdict-banner v-${vKey}`;
   const badge = document.getElementById("verdict-badge");
   badge.className = `verdict-badge vb-${vKey}`;
   badge.textContent = t("verdict_" + vKey);
@@ -314,14 +489,14 @@ function renderReport(report) {
     `${fi.true_description || fi.true_type} • ${fmtBytes(fi.size_bytes || 0)} • ${report.total_duration_ms} ms • ID: ${report.scan_id}`;
 
   document.getElementById("export-json-btn").href = `/api/scan/${encodeURIComponent(report.scan_id)}/export`;
+  document.getElementById("export-html-btn").href = `/api/scan/${encodeURIComponent(report.scan_id)}/export-html`;
 
   // Score Ring
   const score = report.risk_score || 0;
   document.getElementById("score-num").textContent = score;
   const circ = 2 * Math.PI * 42;
-  const offset = circ - (score / 100) * circ;
   const arc = document.getElementById("score-arc");
-  arc.style.strokeDashoffset = offset;
+  arc.style.strokeDashoffset = circ - (score / 100) * circ;
   arc.style.stroke = score >= 60 ? "#ef4444" : score >= 25 ? "#f97316" : score > 0 ? "#eab308" : "#22c55e";
 
   // Severity Pills
@@ -345,12 +520,11 @@ function renderReport(report) {
     .map(([k, v]) => `<div class="kv-key">${esc(k)}</div><div class="kv-val">${v}</div>`)
     .join("");
 
-  // Entropy profile
+  // Entropy
   const ent = report.entropy || { overall: 0, profile: [] };
   const entBadge = document.getElementById("entropy-badge");
   entBadge.textContent = `Entropy: ${Number(ent.overall).toFixed(2)} / 8.00`;
   entBadge.className = "sev-pill ltr-block " + (ent.overall >= 7.2 ? "sev-HIGH" : ent.overall >= 6.0 ? "sev-MEDIUM" : "sev-PASS");
-
   document.getElementById("entropy-bars").innerHTML = (ent.profile || [])
     .map((b) => {
       const pct = Math.max(4, Math.round((b.entropy / 8) * 100));
@@ -359,16 +533,13 @@ function renderReport(report) {
     })
     .join("");
 
-  // Transparent Score Breakdown
+  // Score Breakdown
   const bd = report.score_breakdown || [];
   document.getElementById("score-math-total").textContent = `${report.raw_score} → ${report.risk_score}/100`;
   const bdEl = document.getElementById("score-breakdown");
-  if (bd.length === 0) {
-    bdEl.innerHTML = `<li class="breakdown-item" style="color:var(--pass);">${esc(t("no_risk_pts"))}</li>`;
-  } else {
-    bdEl.innerHTML = bd
-      .map(
-        (item) => `
+  bdEl.innerHTML = bd.length === 0
+    ? `<li class="breakdown-item" style="color:var(--pass);">${esc(t("no_risk_pts"))}</li>`
+    : bd.map((item) => `
         <li class="breakdown-item">
           <div>
             <span class="sev-pill sev-${esc(item.severity)}" style="font-size:10px; padding:1px 6px;">${esc(t("sev_" + item.severity))}</span>
@@ -376,16 +547,49 @@ function renderReport(report) {
             <div style="font-size:11px; color:var(--text-muted);" class="ltr-block">${esc(item.engine)} • ${esc(item.check_id)}</div>
           </div>
           <span class="pts-badge ltr-block">+${item.points} pts</span>
-        </li>`
-      )
+        </li>`).join("");
+
+  // Recursive Archive Tree
+  const treeCard = document.getElementById("tree-card");
+  const tree = report.archive_tree || [];
+  if (tree.length > 0) {
+    treeCard.style.display = "block";
+    document.getElementById("tree-summary").textContent = `${tree.length} inner file(s) scanned safely in memory`;
+    document.getElementById("tree-tbody").innerHTML = tree
+      .map((n) => {
+        const nv = n.verdict.split(" ")[0];
+        const indent = "&nbsp;&nbsp;".repeat(Math.max(0, (n.depth || 1) - 1));
+        return `
+          <tr>
+            <td class="mono ltr-block" style="font-size:12px;">${indent}&#8627; <strong>${esc(n.path)}</strong> <span style="color:var(--text-muted);">(${fmtBytes(n.size_bytes)})</span></td>
+            <td style="font-size:12px;" class="ltr-block">${esc(n.true_type)}</td>
+            <td><span class="verdict-badge vb-${nv}" style="font-size:11px;">${esc(t("verdict_" + nv))}</span></td>
+            <td class="mono ltr-block"><strong>${n.risk_score}/100</strong></td>
+            <td style="font-size:12px; color:var(--text-muted);" class="ltr-block">${(n.top_alerts || []).map(esc).join(" | ") || "—"}</td>
+          </tr>`;
+      })
       .join("");
+  } else {
+    treeCard.style.display = "none";
   }
 
+  // Findings
   activeSevFilter = failCount > 0 ? "FAILURES" : "ALL";
   document.querySelectorAll(".filter-btn").forEach((b) =>
     b.classList.toggle("active", b.dataset.sev === activeSevFilter)
   );
   renderFindings();
+
+  // Strings Explorer
+  const strCard = document.getElementById("strings-card");
+  const strs = report.strings || [];
+  if (strs.length > 0) {
+    strCard.style.display = "block";
+    document.getElementById("strings-search").value = "";
+    renderStrings();
+  } else {
+    strCard.style.display = "none";
+  }
 
   // Engines Matrix
   document.getElementById("engines-tbody").innerHTML = (report.engines || [])
@@ -405,22 +609,21 @@ function renderReport(report) {
   const peCard = document.getElementById("pe-card");
   if (report.pe_info && report.pe_info.sections) {
     peCard.style.display = "block";
+    const sigStr = report.pe_info.signature_info && report.pe_info.signature_info.subject
+      ? `Signed by: ${report.pe_info.signature_info.subject}`
+      : (report.pe_info.signed ? "Signed" : "Unsigned");
     document.getElementById("pe-meta-summary").textContent =
-      `${report.pe_info.arch} | Compiled: ${report.pe_info.compile_time} | Signed: ${report.pe_info.signed ? "Yes" : "No"} | Imphash: ${report.pe_info.imphash || "N/A"}`;
+      `${report.pe_info.arch} | ${sigStr} | Imphash: ${report.pe_info.imphash || "N/A"}`;
     document.getElementById("pe-tbody").innerHTML = report.pe_info.sections
-      .map((s) => {
-        const entColor = s.entropy >= 7.2 ? "var(--crit)" : "var(--text)";
-        const permColor = s.permissions === "RWX" ? "var(--crit)" : "var(--text)";
-        return `
-          <tr>
-            <td class="mono"><strong>${esc(s.name)}</strong></td>
-            <td class="mono">${esc(s.virtual_address)}</td>
-            <td class="mono">${s.raw_size.toLocaleString()} B</td>
-            <td class="mono">${s.virtual_size.toLocaleString()} B</td>
-            <td class="mono" style="color:${permColor}; font-weight:700;">${esc(s.permissions)}</td>
-            <td class="mono" style="color:${entColor}; font-weight:700;">${s.entropy.toFixed(4)}</td>
-          </tr>`;
-      })
+      .map((s) => `
+        <tr>
+          <td class="mono"><strong>${esc(s.name)}</strong></td>
+          <td class="mono">${esc(s.virtual_address)}</td>
+          <td class="mono">${s.raw_size.toLocaleString()} B</td>
+          <td class="mono">${s.virtual_size.toLocaleString()} B</td>
+          <td class="mono" style="color:${s.permissions === "RWX" ? "var(--crit)" : "var(--text)"}; font-weight:700;">${esc(s.permissions)}</td>
+          <td class="mono" style="color:${s.entropy >= 7.2 ? "var(--crit)" : "var(--text)"}; font-weight:700;">${s.entropy.toFixed(4)}</td>
+        </tr>`)
       .join("");
   } else {
     peCard.style.display = "none";
@@ -433,20 +636,49 @@ function renderReport(report) {
     document.getElementById("archive-meta-summary").textContent =
       `${report.archive_info.entry_count} entries | Uncompressed: ${fmtBytes(report.archive_info.total_uncompressed)} | Ratio: ${report.archive_info.expansion_ratio}x`;
     document.getElementById("archive-tbody").innerHTML = report.archive_info.entries
-      .map(
-        (e) => `
+      .map((e) => `
         <tr>
           <td class="mono">${esc(e.name)}</td>
           <td class="mono">${fmtBytes(e.compressed_size)}</td>
           <td class="mono">${fmtBytes(e.uncompressed_size)}</td>
           <td class="mono">${e.ratio}x</td>
           <td>${e.encrypted ? '<span class="sev-pill sev-MEDIUM">Encrypted</span>' : "No"}</td>
-        </tr>`
-      )
+        </tr>`)
       .join("");
   } else {
     arcCard.style.display = "none";
   }
+}
+
+// Strings Explorer filter
+document.getElementById("strings-search").addEventListener("input", renderStrings);
+function renderStrings() {
+  if (!currentReport || !currentReport.strings) return;
+  const q = (document.getElementById("strings-search").value || "").toLowerCase().trim();
+  const rows = currentReport.strings.filter((s) => !q || s.value.toLowerCase().includes(q) || s.offset_hex.toLowerCase().includes(q));
+  document.getElementById("strings-tbody").innerHTML = rows.slice(0, 250)
+    .map((s) => `
+      <tr>
+        <td class="mono" style="color:var(--med); font-size:12px;">${esc(s.offset_hex)}</td>
+        <td><span class="sev-pill sev-INFO" style="font-size:10px;">${esc(s.encoding)}</span></td>
+        <td class="mono" style="font-size:12px; word-break:break-all;">${esc(s.value)}</td>
+      </tr>`)
+    .join("");
+}
+
+// Quick Allowlist / Blocklist buttons from current scan
+document.getElementById("quick-allow-btn").addEventListener("click", () => quickAddHash("allow"));
+document.getElementById("quick-block-btn").addEventListener("click", () => quickAddHash("block"));
+async function quickAddHash(listType) {
+  if (!currentReport || !currentReport.file_info || !currentReport.file_info.sha256) return;
+  const sha = currentReport.file_info.sha256;
+  const label = currentReport.file_info.filename || "Manual";
+  await fetch("/api/hashes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sha256: sha, list_type: listType, label }),
+  });
+  alert(currentLang === "he" ? `ה-SHA256 נוסף ל-${listType === "allow" ? "Allowlist" : "Blocklist"}!` : `Added SHA256 to ${listType}list!`);
 }
 
 // Findings Filter & Render
@@ -466,10 +698,7 @@ function renderFindings() {
     if (activeSevFilter === "FAILURES" && (f.severity === "PASS" || f.severity === "INFO")) return false;
     if (activeSevFilter === "PASS" && f.severity !== "PASS" && f.severity !== "INFO") return false;
     if (!["ALL", "FAILURES", "PASS"].includes(activeSevFilter) && f.severity !== activeSevFilter) return false;
-    if (q) {
-      const hay = JSON.stringify(f).toLowerCase();
-      if (!hay.includes(q)) return false;
-    }
+    if (q && !JSON.stringify(f).toLowerCase().includes(q)) return false;
     return true;
   });
 
@@ -484,6 +713,11 @@ function renderFindings() {
 
   container.innerHTML = list
     .map((f, idx) => {
+      const heOv = getHeOverride(f);
+      const descText = heOv && heOv.desc ? heOv.desc : f.description;
+      const recText = heOv && heOv.rec ? heOv.rec : f.recommendation;
+      const descDirClass = heOv && heOv.desc ? "" : "ltr-block";
+
       const evHtml = (f.evidence || [])
         .map((ev, eIdx) => {
           const locParts = [];
@@ -508,9 +742,8 @@ function renderFindings() {
         .join("");
 
       const ptsHtml = f.score_impact > 0 ? `<span class="pts-badge ltr-block">+${f.score_impact} pts</span>` : "";
-      const recHtml = f.recommendation
-        ? `<div class="finding-rec"><strong>${esc(t("recommendation"))}</strong> <span class="ltr-block">${esc(f.recommendation)}</span></div>`
-        : "";
+      const srcHtml = f.source_path ? `<div><span class="src-path-badge mono ltr-block">&#128230; ${esc(f.source_path)}</span></div>` : "";
+      const recHtml = recText ? `<div class="finding-rec"><strong>${esc(t("recommendation"))}</strong> <span>${esc(recText)}</span></div>` : "";
 
       return `
         <div class="finding-card f-${esc(f.severity)}">
@@ -520,6 +753,7 @@ function renderFindings() {
                 <span class="sev-pill sev-${esc(f.severity)}" style="font-size:11px;">${esc(t("sev_" + f.severity))}</span>
                 <span class="ltr-block">${esc(f.title)}</span>
               </div>
+              ${srcHtml}
               <div class="finding-meta">
                 <span>${esc(t("engine_lbl"))} <strong class="ltr-block">${esc(f.engine)}</strong></span>
                 <span>•</span>
@@ -530,7 +764,7 @@ function renderFindings() {
             </div>
             ${ptsHtml}
           </div>
-          <div class="finding-desc ltr-block">${esc(f.description)}</div>
+          <div class="finding-desc ${descDirClass}">${esc(descText)}</div>
           ${evHtml ? `<div class="evidence-list">${evHtml}</div>` : ""}
           ${recHtml}
         </div>`;
@@ -546,7 +780,6 @@ function toggleHex(id, btn) {
 
 // ==================== HISTORY ====================
 document.getElementById("refresh-history-btn").addEventListener("click", loadHistory);
-
 async function loadHistory() {
   const res = await fetch("/api/history");
   const rows = await res.json();
@@ -580,6 +813,7 @@ async function openHistoryScan(scanId) {
   if (!res.ok) return;
   const report = await res.json();
   switchView("scanner");
+  document.getElementById("batch-card").style.display = "none";
   renderReport(report);
   window.scrollTo({ top: 0, behavior: "smooth" });
 }
@@ -589,24 +823,92 @@ async function deleteHistoryScan(scanId) {
   loadHistory();
 }
 
+// ==================== HASH ALLOWLIST / BLOCKLIST ====================
+async function loadHashes() {
+  const res = await fetch("/api/hashes");
+  const rows = await res.json();
+  const tbody = document.getElementById("hashes-tbody");
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="5" style="text-align:center; color:var(--text-muted); padding:24px;">${esc(t("no_hashes"))}</td></tr>`;
+    return;
+  }
+  tbody.innerHTML = rows
+    .map((r) => `
+      <tr>
+        <td class="mono ltr-block" style="font-size:12px;">${esc(r.sha256)}</td>
+        <td><span class="sev-pill ${r.list_type === "block" ? "sev-CRITICAL" : "sev-PASS"}">${r.list_type.toUpperCase()}</span></td>
+        <td>${esc(r.label)}</td>
+        <td class="mono ltr-block" style="font-size:12px;">${esc(r.added_at)}</td>
+        <td><button class="copy-btn" style="color:var(--crit);" onclick="deleteHash('${esc(r.sha256)}')">${esc(t("delete_btn"))}</button></td>
+      </tr>`)
+    .join("");
+}
+
+document.getElementById("save-hash-btn").addEventListener("click", async () => {
+  const msg = document.getElementById("hash-status-msg");
+  const sha256 = document.getElementById("hash-sha-input").value.trim();
+  const list_type = document.getElementById("hash-type-select").value;
+  const label = document.getElementById("hash-label-input").value.trim() || "Manual Entry";
+  msg.className = "status-msg";
+
+  const res = await fetch("/api/hashes", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ sha256, list_type, label }),
+  });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.textContent = data.error || "Error saving hash";
+    msg.className = "status-msg err";
+  } else {
+    msg.textContent = `Saved ${data.sha256 || sha256} (${list_type})`;
+    msg.className = "status-msg ok";
+    document.getElementById("hash-sha-input").value = "";
+    document.getElementById("hash-label-input").value = "";
+    loadHashes();
+  }
+});
+
+async function deleteHash(sha) {
+  await fetch(`/api/hashes/${encodeURIComponent(sha)}`, { method: "DELETE" });
+  loadHashes();
+}
+
 // ==================== YARA RULES ====================
 async function loadRules() {
   const res = await fetch("/api/rules");
   const files = await res.json();
   const container = document.getElementById("rules-list-container");
   container.innerHTML = files
-    .map(
-      (f) => `
+    .map((f) => `
       <div class="card">
         <div class="card-header">
-          <div class="card-title mono ltr-block">&#128220; ${esc(f.filename)}</div>
+          <div class="card-title mono ltr-block">&#128220; ${esc(f.filename)} ${f.is_community ? '<span class="sev-pill sev-PASS" style="font-size:10px;">Community</span>' : ""}</div>
           <span class="sev-pill sev-INFO">${f.rule_count || 0} rule(s)</span>
         </div>
         <pre class="rule-code mono ltr-block">${esc(f.content || f.error || "")}</pre>
-      </div>`
-    )
+      </div>`)
     .join("");
 }
+
+document.getElementById("update-community-btn").addEventListener("click", async () => {
+  const msg = document.getElementById("community-status-msg");
+  msg.className = "status-msg ok";
+  msg.textContent = currentLang === "he" ? "מוריד ומאמת חוקי YARA קהילתיים..." : "Downloading & validating community YARA rules...";
+  try {
+    const res = await fetch("/api/rules/update-community", { method: "POST" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Update failed");
+    const total = (data.updated || []).reduce((acc, x) => acc + (x.rules || 0), 0);
+    msg.textContent = currentLang === "he"
+      ? `עודכנו ${(data.updated || []).length} קבצי חוקים (${total} חוקי YARA מאומתים)!`
+      : `Updated ${(data.updated || []).length} rule files (${total} validated YARA rules)!`;
+    loadRules();
+  } catch (err) {
+    msg.className = "status-msg err";
+    msg.textContent = err.message;
+  }
+});
 
 document.getElementById("save-rule-btn").addEventListener("click", async () => {
   const msg = document.getElementById("rule-status-msg");
@@ -632,7 +934,7 @@ document.getElementById("save-rule-btn").addEventListener("click", async () => {
   }
 });
 
-// Init language & check backend status
+// Init
 applyLanguage();
 fetch("/api/status")
   .then((r) => r.json())

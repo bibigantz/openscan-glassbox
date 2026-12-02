@@ -60,6 +60,7 @@ class Finding:
     evidence: List[Evidence] = field(default_factory=list)
     recommendation: str = ""
     score_impact: Optional[int] = None
+    source_path: str = ""                 # Non-empty for recursive inner archive files (e.g. a.zip -> b.pdf)
 
     def __post_init__(self):
         self.severity = self.severity.upper()
@@ -67,7 +68,7 @@ class Finding:
             self.score_impact = SEVERITY_SCORE_WEIGHT.get(self.severity, 0)
 
     def to_dict(self) -> Dict[str, Any]:
-        return {
+        d = {
             "check_id": self.check_id,
             "engine": self.engine,
             "title": self.title,
@@ -78,6 +79,9 @@ class Finding:
             "recommendation": self.recommendation,
             "score_impact": self.score_impact,
         }
+        if self.source_path:
+            d["source_path"] = self.source_path
+        return d
 
 
 @dataclass

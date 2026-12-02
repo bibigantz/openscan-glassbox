@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>OpenScan Glass-Box — Offline File Scanner</title>
+  <title>OpenScan Glass-Box v2.0 — Offline File Scanner</title>
   <link rel="stylesheet" href="/static/styles.css" />
 </head>
 <body>
@@ -11,16 +11,17 @@
     <div class="brand">
       <div class="brand-logo">OS</div>
       <div>
-        <h1>OpenScan Glass-Box</h1>
+        <h1>OpenScan Glass-Box <span style="font-size:12px; color:var(--accent); font-weight:600;">v2.0</span></h1>
         <small data-i18n="brand_sub">סורק קבצים 100% אופליין ושקוף — לדעת בדיוק על מה הקובץ נפל</small>
       </div>
     </div>
 
     <nav class="nav-tabs">
       <button class="nav-btn active" data-view="scanner" data-i18n="nav_scanner">סורק קבצים</button>
-      <button class="nav-btn" data-view="history" data-i18n="nav_history">היסטוריית סריקות</button>
+      <button class="nav-btn" data-view="history" data-i18n="nav_history">היסטוריה</button>
+      <button class="nav-btn" data-view="hashes" data-i18n="nav_hashes">Allowlist / Blocklist</button>
       <button class="nav-btn" data-view="rules" data-i18n="nav_rules">חוקי YARA</button>
-      <button id="lang-toggle-btn" class="lang-btn" type="button" title="Switch Language / החלף שפה">English</button>
+      <button id="lang-toggle-btn" class="lang-btn" type="button">English</button>
       <span class="offline-pill" data-i18n-title="offline_tip">
         <span class="offline-dot"></span> <span data-i18n="offline_badge">100% אופליין</span>
       </span>
@@ -32,10 +33,10 @@
     <section id="view-scanner" class="view-section active">
       <div id="dropzone" class="dropzone">
         <div class="dropzone-icon">&#128269;</div>
-        <h2 data-i18n="drop_title">גרור לכאן כל קובץ או לחץ לבחירה לסריקה מלאה אופליין</h2>
+        <h2 data-i18n="drop_title">גרור לכאן קובץ אחד, מספר קבצים או תיקייה שלמה לסריקה אופליין</h2>
         <p data-i18n="drop_desc">
-          מריץ 12 מנועי סריקה מקומיים ללא חיבור לאינטרנט. על כל התראה תקבל הסבר ברור, מיקום מדויק בבייטים (Offset),
-          תצוגת Hex, מספרי שורות וחישוב ניקוד שקוף לחלוטין.
+          מריץ 12 מנועי סריקה מקומיים + סריקה רקורסיבית בטוחה בזיכרון בתוך ארכיונים (ללא הרצת קוד!).
+          על כל התראה תקבל הסבר ברור, מיקום מדויק בבייטים (Offset), תצוגת Hex וחישוב ניקוד שקוף.
         </p>
         <div class="format-chips ltr-block">
           <span class="format-chip">EXE / DLL / MSI / ELF</span>
@@ -45,12 +46,15 @@
           <span class="format-chip">PS1 / BAT / CMD / JS / PY / PYC / CS / JSP / HTML / SVG</span>
           <span class="format-chip">XML / POM / YAML / JSON / CRT / KEY / PCAP / CHM</span>
         </div>
-        <input type="file" id="file-input" hidden />
+        <input type="file" id="file-input" multiple hidden />
+        <input type="file" id="folder-input" webkitdirectory directory multiple hidden />
         <div class="upload-controls">
-          <button id="browse-btn" class="btn" type="button" data-i18n="browse_btn">בחר קובץ לסריקה</button>
+          <button id="browse-btn" class="btn" type="button" data-i18n="browse_btn">בחר קבצים</button>
+          <button id="folder-btn" class="btn btn-secondary" type="button" data-i18n="folder_btn">בחר תיקייה שלמה</button>
+          <input type="password" id="archive-password" class="pwd-input" data-i18n-placeholder="pwd_ph" placeholder="סיסמה ל-ZIP מוצפן (אופציונלי)" />
           <label class="toggle-label" id="defender-toggle-wrap">
             <input type="checkbox" id="enable-defender" />
-            <span data-i18n="defender_toggle">כלול גם סריקת Windows Defender מקומית (אופליין)</span>
+            <span data-i18n="defender_toggle">כלול Windows Defender (אופליין)</span>
           </label>
         </div>
       </div>
@@ -58,13 +62,38 @@
       <div id="loader" class="loader-box">
         <div class="spinner"></div>
         <div id="loader-text" data-i18n="scanning">מריץ מנועי סריקה מקומיים...</div>
+        <div id="batch-progress-wrap" class="batch-progress" style="display:none;">
+          <div id="batch-progress-bar" class="batch-progress-bar"></div>
+        </div>
       </div>
 
       <div id="error-banner" class="status-msg err" style="margin-bottom: 18px;"></div>
 
-      <!-- SCAN REPORT -->
+      <!-- BATCH SUMMARY TABLE (shown when scanning >1 file) -->
+      <div id="batch-card" class="card" style="display:none;">
+        <div class="card-header">
+          <div class="card-title">&#128193; <span data-i18n="batch_title">סיכום סריקה מרובה (Batch)</span></div>
+          <span id="batch-stats" style="font-size:13px; color:var(--text-muted);"></span>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="th_filename">שם קובץ</th>
+                <th data-i18n="th_type">סוג אמיתי</th>
+                <th data-i18n="th_verdict">פסק דין</th>
+                <th data-i18n="th_score">ציון</th>
+                <th data-i18n="th_top_fail">כשל עיקרי</th>
+                <th data-i18n="th_actions">פעולה</th>
+              </tr>
+            </thead>
+            <tbody id="batch-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <!-- SINGLE FILE REPORT -->
       <div id="report-wrap" class="report-wrap">
-        <!-- Quick Plain-Language Summary -->
         <div id="quick-summary" class="quick-summary"></div>
 
         <!-- Verdict Banner -->
@@ -91,10 +120,12 @@
           </div>
 
           <div style="display:flex; flex-direction:column; gap:8px;">
+            <a id="export-html-btn" class="btn" href="#" style="text-decoration:none; text-align:center;" data-i18n="export_html">
+              ייצוא דוח HTML להדפסה / PDF
+            </a>
             <a id="export-json-btn" class="btn btn-secondary" href="#" style="text-decoration:none; text-align:center;" data-i18n="export_json">
               ייצוא דוח JSON
             </a>
-            <button id="scan-another-btn" class="btn" type="button" data-i18n="scan_another">סרוק קובץ נוסף</button>
           </div>
         </div>
 
@@ -106,6 +137,10 @@
               <span id="entropy-badge" class="sev-pill sev-INFO">Entropy: 0.00</span>
             </div>
             <div id="identity-kv" class="kv-grid"></div>
+            <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
+              <button id="quick-allow-btn" class="copy-btn" type="button" style="color:var(--pass);" data-i18n="btn_add_allow">+ הוסף SHA256 ל-Allowlist</button>
+              <button id="quick-block-btn" class="copy-btn" type="button" style="color:var(--crit);" data-i18n="btn_add_block">+ הוסף SHA256 ל-Blocklist</button>
+            </div>
             <div style="margin-top:14px;">
               <div style="font-size:12px; color:var(--text-muted); display:flex; justify-content:space-between;">
                 <span data-i18n="entropy_map_lbl">מפת אנטרופיה לפי מקטעים (אדום &ge; 7.2 = דחוס / מוצפן / ארוז)</span>
@@ -124,8 +159,30 @@
           </div>
         </div>
 
+        <!-- RECURSIVE ARCHIVE TREE -->
+        <div id="tree-card" class="card" style="display:none; margin-top:20px;">
+          <div class="card-header">
+            <div class="card-title">&#127795; <span data-i18n="card_tree">עץ סריקה רקורסיבית בתוך הארכיון (בזיכרון בלבד)</span></div>
+            <span id="tree-summary" style="font-size:12px; color:var(--text-muted);"></span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="th_inner_path">נתיב פנימי (עץ)</th>
+                  <th data-i18n="th_type">סוג קובץ</th>
+                  <th data-i18n="th_verdict">פסק דין</th>
+                  <th data-i18n="th_score">ציון</th>
+                  <th data-i18n="th_top_fail">התראות עיקריות</th>
+                </tr>
+              </thead>
+              <tbody id="tree-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
         <!-- EXACT FINDINGS -->
-        <div class="card">
+        <div class="card" style="margin-top:20px;">
           <div class="card-header">
             <div class="card-title">&#128680; <span data-i18n="card_findings">פירוט מדויק של כל הממצאים וההוכחות (Glass-Box)</span></div>
             <span id="findings-count-label" style="font-size:12px; color:var(--text-muted);"></span>
@@ -143,6 +200,22 @@
           </div>
 
           <div id="findings-list"></div>
+        </div>
+
+        <!-- STRINGS EXPLORER -->
+        <div id="strings-card" class="card" style="display:none;">
+          <div class="card-header">
+            <div class="card-title">&#128270; <span data-i18n="card_strings">סייר מחרוזות (Strings Explorer — ASCII &amp; UTF-16)</span></div>
+            <input type="text" id="strings-search" class="search-input" data-i18n-placeholder="strings_ph" placeholder="סנן מחרוזות (למשל http, cmd, dll)..." />
+          </div>
+          <div class="strings-box">
+            <table class="data-table ltr-block">
+              <thead>
+                <tr><th style="width:110px;">Offset</th><th style="width:90px;">Encoding</th><th>String</th></tr>
+              </thead>
+              <tbody id="strings-tbody"></tbody>
+            </table>
+          </div>
         </div>
 
         <!-- Engine Execution Matrix -->
@@ -174,14 +247,7 @@
           <div style="overflow-x:auto;">
             <table class="data-table ltr-block">
               <thead>
-                <tr>
-                  <th>Section</th>
-                  <th>Virtual Addr</th>
-                  <th>Raw Size</th>
-                  <th>Virtual Size</th>
-                  <th>Permissions</th>
-                  <th>Entropy</th>
-                </tr>
+                <tr><th>Section</th><th>Virtual Addr</th><th>Raw Size</th><th>Virtual Size</th><th>Permissions</th><th>Entropy</th></tr>
               </thead>
               <tbody id="pe-tbody"></tbody>
             </table>
@@ -197,13 +263,7 @@
           <div style="overflow-x:auto;">
             <table class="data-table ltr-block">
               <thead>
-                <tr>
-                  <th>Entry Path</th>
-                  <th>Compressed</th>
-                  <th>Uncompressed</th>
-                  <th>Ratio</th>
-                  <th>Encrypted</th>
-                </tr>
+                <tr><th>Entry Path</th><th>Compressed</th><th>Uncompressed</th><th>Ratio</th><th>Encrypted</th></tr>
               </thead>
               <tbody id="archive-tbody"></tbody>
             </table>
@@ -238,8 +298,59 @@
       </div>
     </section>
 
+    <!-- ==================== HASH ALLOWLIST / BLOCKLIST VIEW ==================== -->
+    <section id="view-hashes" class="view-section">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">&#128737; <span data-i18n="hash_add_title">הוספת SHA256 לרשימת Allowlist / Blocklist מקומית</span></div>
+        </div>
+        <div style="display:grid; grid-template-columns: 2fr 1fr 1.2fr auto; gap:10px; align-items:center;">
+          <input id="hash-sha-input" class="text-input mono ltr-block" style="margin:0;" placeholder="SHA256 (64 hex chars)" />
+          <select id="hash-type-select" class="text-input" style="margin:0;">
+            <option value="allow">Allowlist (מאושר / נקי)</option>
+            <option value="block">Blocklist (חסום / זדוני)</option>
+          </select>
+          <input id="hash-label-input" class="text-input" style="margin:0;" placeholder="תיאור (למשל: כלי פנימי חתום)" />
+          <button id="save-hash-btn" class="btn" type="button" data-i18n="save_hash_btn">שמור</button>
+        </div>
+        <div id="hash-status-msg" class="status-msg"></div>
+      </div>
+
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">&#128203; <span data-i18n="hash_list_title">רשימת Hashes שמורים</span></div>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th>SHA256</th>
+                <th data-i18n="th_list_type">סוג רשימה</th>
+                <th data-i18n="th_label">תיאור</th>
+                <th data-i18n="th_date">תאריך</th>
+                <th data-i18n="th_actions">פעולות</th>
+              </tr>
+            </thead>
+            <tbody id="hashes-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
     <!-- ==================== YARA RULES VIEW ==================== -->
     <section id="view-rules" class="view-section">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">&#127760; <span data-i18n="community_title">חבילת חוקי YARA קהילתיים (Neo23x0/signature-base)</span></div>
+          <button id="update-community-btn" class="btn" type="button" data-i18n="update_community_btn">עדכן חוקים קהילתיים (דורש אינטרנט)</button>
+        </div>
+        <p style="font-size:13px; color:var(--text-muted);" data-i18n="community_desc">
+          המערכת כוללת כברירת מחדל מעל 95 חוקי YARA קהילתיים מאומתים בתיקיית rules/community/.
+          בעמדה מנותקת (Air-Gap), עדכן במחשב מחובר והעתק את תיקיית rules/community/ ליד ה-EXE (ראה UPDATING_RULES.md).
+        </p>
+        <div id="community-status-msg" class="status-msg"></div>
+      </div>
+
       <div class="card">
         <div class="card-header">
           <div class="card-title">&#10133; <span data-i18n="add_rule_title">הוספת חוק YARA מותאם אישית (מאומת בזמן אמת)</span></div>

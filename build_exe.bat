@@ -5,6 +5,7 @@ python -m PyInstaller --noconfirm --onefile --name "OpenScan-GlassBox" ^
   --add-data "templates;templates" ^
   --add-data "static;static" ^
   --add-data "rules;rules" ^
+  --hidden-import update_rules ^
   --collect-binaries yara ^
   --collect-submodules cryptography ^
   app.py

@@ -18,9 +18,38 @@ LOLBIN_RE = re.compile(
     rb"schtasks(?:\.exe)?|vssadmin(?:\.exe)?|bcdedit(?:\.exe)?|wmic(?:\.exe)?)\b"
 )
 BASE64_BLOB_RE = re.compile(rb"(?<![A-Za-z0-9+/=])[A-Za-z0-9+/]{64,}={0,2}(?![A-Za-z0-9+/=])")
+ASCII_STR_RE = re.compile(rb"[ -~]{5,200}")
+UTF16LE_STR_RE = re.compile(rb"(?:[ -~]\x00){5,120}")
 
 # Compressed/encrypted formats naturally have high entropy
 NATURALLY_HIGH_ENTROPY_TYPES = {"zip", "rar", "7z", "gzip", "bzip2", "xz", "png", "jpeg", "gif", "pdf", "cab", "esd", "rpm", "deb", "chm"}
+
+
+def _extract_strings(data: bytes, max_strings: int = 350) -> List[Dict[str, Any]]:
+    """Extract ASCII and UTF-16LE strings with exact byte offsets for Strings Explorer."""
+    # Cap scan window to first 2 MB for fast interactive UI
+    window = data[:2 * 1024 * 1024]
+    results: List[Dict[str, Any]] = []
+    seen = set()
+
+    for m in ASCII_STR_RE.finditer(window):
+        s = m.group(0).decode("ascii", errors="ignore").strip()
+        if len(s) >= 5 and s not in seen:
+            seen.add(s)
+            results.append({"offset": m.start(), "offset_hex": f"0x{m.start():08X}", "encoding": "ASCII", "value": s})
+            if len(results) >= max_strings - 80:
+                break
+
+    for m in UTF16LE_STR_RE.finditer(window):
+        s = m.group(0).decode("utf-16le", errors="ignore").strip()
+        if len(s) >= 5 and s not in seen:
+            seen.add(s)
+            results.append({"offset": m.start(), "offset_hex": f"0x{m.start():08X}", "encoding": "UTF-16LE", "value": s})
+            if len(results) >= max_strings:
+                break
+
+    results.sort(key=lambda x: x["offset"])
+    return results
 
 
 def _compute_entropy_profile(data: bytes, buckets: int = 32) -> List[Dict[str, Any]]:
@@ -248,12 +277,14 @@ def scan_entropy_and_iocs(data: bytes, true_type: str) -> EngineResult:
             evidence=[Evidence(label="Shannon Entropy", value=f"{overall_entropy:.4f}")],
         ))
 
+    extracted_strings = _extract_strings(data, max_strings=350)
+
     duration_ms = (time.perf_counter() - t0) * 1000
     return EngineResult(
         engine="Entropy & IOCs",
         status="completed",
         duration_ms=duration_ms,
-        summary=f"Entropy: {overall_entropy:.2f}/8.00 | URLs: {len(urls)} | IPs: {len(ips)} | LOLBins: {len(lolbins_map)}",
+        summary=f"Entropy: {overall_entropy:.2f}/8.00 | URLs: {len(urls)} | IPs: {len(ips)} | Strings: {len(extracted_strings)}",
         findings=findings,
         metadata={
             "overall_entropy": overall_entropy,
@@ -261,5 +292,6 @@ def scan_entropy_and_iocs(data: bytes, true_type: str) -> EngineResult:
             "url_count": len(urls),
             "ip_count": len(ips),
             "lolbins": list(lolbins_map.keys()),
+            "strings": extracted_strings,
         },
     )
