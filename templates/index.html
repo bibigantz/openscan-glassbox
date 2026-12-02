@@ -1,0 +1,267 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>OpenScan Glass-Box — Offline File Scanner</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="brand-logo">OS</div>
+      <div>
+        <h1>OpenScan Glass-Box</h1>
+        <small data-i18n="brand_sub">סורק קבצים 100% אופליין ושקוף — לדעת בדיוק על מה הקובץ נפל</small>
+      </div>
+    </div>
+
+    <nav class="nav-tabs">
+      <button class="nav-btn active" data-view="scanner" data-i18n="nav_scanner">סורק קבצים</button>
+      <button class="nav-btn" data-view="history" data-i18n="nav_history">היסטוריית סריקות</button>
+      <button class="nav-btn" data-view="rules" data-i18n="nav_rules">חוקי YARA</button>
+      <button id="lang-toggle-btn" class="lang-btn" type="button" title="Switch Language / החלף שפה">English</button>
+      <span class="offline-pill" data-i18n-title="offline_tip">
+        <span class="offline-dot"></span> <span data-i18n="offline_badge">100% אופליין</span>
+      </span>
+    </nav>
+  </header>
+
+  <main class="container">
+    <!-- ==================== SCANNER VIEW ==================== -->
+    <section id="view-scanner" class="view-section active">
+      <div id="dropzone" class="dropzone">
+        <div class="dropzone-icon">&#128269;</div>
+        <h2 data-i18n="drop_title">גרור לכאן כל קובץ או לחץ לבחירה לסריקה מלאה אופליין</h2>
+        <p data-i18n="drop_desc">
+          מריץ 12 מנועי סריקה מקומיים ללא חיבור לאינטרנט. על כל התראה תקבל הסבר ברור, מיקום מדויק בבייטים (Offset),
+          תצוגת Hex, מספרי שורות וחישוב ניקוד שקוף לחלוטין.
+        </p>
+        <div class="format-chips ltr-block">
+          <span class="format-chip">EXE / DLL / MSI / ELF</span>
+          <span class="format-chip">PDF / DOCX / XLSX / PPTX / ODG</span>
+          <span class="format-chip">ZIP / 7Z / RAR / TAR / GZ / ISO / ESD</span>
+          <span class="format-chip">APK / JAR / AAR / WHL / NUPKG / DEB / RPM / SWU</span>
+          <span class="format-chip">PS1 / BAT / CMD / JS / PY / PYC / CS / JSP / HTML / SVG</span>
+          <span class="format-chip">XML / POM / YAML / JSON / CRT / KEY / PCAP / CHM</span>
+        </div>
+        <input type="file" id="file-input" hidden />
+        <div class="upload-controls">
+          <button id="browse-btn" class="btn" type="button" data-i18n="browse_btn">בחר קובץ לסריקה</button>
+          <label class="toggle-label" id="defender-toggle-wrap">
+            <input type="checkbox" id="enable-defender" />
+            <span data-i18n="defender_toggle">כלול גם סריקת Windows Defender מקומית (אופליין)</span>
+          </label>
+        </div>
+      </div>
+
+      <div id="loader" class="loader-box">
+        <div class="spinner"></div>
+        <div id="loader-text" data-i18n="scanning">מריץ מנועי סריקה מקומיים...</div>
+      </div>
+
+      <div id="error-banner" class="status-msg err" style="margin-bottom: 18px;"></div>
+
+      <!-- SCAN REPORT -->
+      <div id="report-wrap" class="report-wrap">
+        <!-- Quick Plain-Language Summary -->
+        <div id="quick-summary" class="quick-summary"></div>
+
+        <!-- Verdict Banner -->
+        <div id="verdict-banner" class="verdict-banner">
+          <div class="score-ring">
+            <svg viewBox="0 0 100 100">
+              <circle cx="50" cy="50" r="42" fill="none" stroke="#1e293b" stroke-width="10" />
+              <circle id="score-arc" cx="50" cy="50" r="42" fill="none" stroke="#22c55e" stroke-width="10"
+                      stroke-dasharray="263.9" stroke-dashoffset="263.9" stroke-linecap="round" />
+            </svg>
+            <div class="score-ring-val">
+              <span id="score-num" class="num">0</span>
+              <span class="lbl" data-i18n="risk_label">סיכון / 100</span>
+            </div>
+          </div>
+
+          <div>
+            <div class="verdict-title-row">
+              <span id="verdict-badge" class="verdict-badge">CLEAN</span>
+              <span id="report-filename" class="filename-heading ltr-block"></span>
+            </div>
+            <div id="report-subtitle" style="font-size: 13px; color: var(--text-muted);"></div>
+            <div id="sev-pills" class="sev-pills"></div>
+          </div>
+
+          <div style="display:flex; flex-direction:column; gap:8px;">
+            <a id="export-json-btn" class="btn btn-secondary" href="#" style="text-decoration:none; text-align:center;" data-i18n="export_json">
+              ייצוא דוח JSON
+            </a>
+            <button id="scan-another-btn" class="btn" type="button" data-i18n="scan_another">סרוק קובץ נוסף</button>
+          </div>
+        </div>
+
+        <!-- File Identity & Transparent Score Math -->
+        <div class="grid-2">
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title">&#128196; <span data-i18n="card_identity">זהות הקובץ, Hashes ומפת אנטרופיה</span></div>
+              <span id="entropy-badge" class="sev-pill sev-INFO">Entropy: 0.00</span>
+            </div>
+            <div id="identity-kv" class="kv-grid"></div>
+            <div style="margin-top:14px;">
+              <div style="font-size:12px; color:var(--text-muted); display:flex; justify-content:space-between;">
+                <span data-i18n="entropy_map_lbl">מפת אנטרופיה לפי מקטעים (אדום &ge; 7.2 = דחוס / מוצפן / ארוז)</span>
+                <span class="mono ltr-block">0x00 &rarr; EOF</span>
+              </div>
+              <div id="entropy-bars" class="entropy-bars ltr-block"></div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom:0;">
+            <div class="card-header">
+              <div class="card-title">&#9878; <span data-i18n="card_score_math">חישוב ניקוד שקוף (על מה ירד ציון?)</span></div>
+              <span id="score-math-total" class="mono" style="font-size:12px; color:var(--text-muted);"></span>
+            </div>
+            <ul id="score-breakdown" class="breakdown-list"></ul>
+          </div>
+        </div>
+
+        <!-- EXACT FINDINGS -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">&#128680; <span data-i18n="card_findings">פירוט מדויק של כל הממצאים וההוכחות (Glass-Box)</span></div>
+            <span id="findings-count-label" style="font-size:12px; color:var(--text-muted);"></span>
+          </div>
+
+          <div class="filter-bar">
+            <button class="filter-btn active" data-sev="FAILURES" data-i18n="flt_failures">כשלונות והתראות בלבד</button>
+            <button class="filter-btn" data-sev="ALL" data-i18n="flt_all">כל הבדיקות</button>
+            <button class="filter-btn" data-sev="CRITICAL" data-i18n="sev_CRITICAL">קריטי</button>
+            <button class="filter-btn" data-sev="HIGH" data-i18n="sev_HIGH">גבוה</button>
+            <button class="filter-btn" data-sev="MEDIUM" data-i18n="sev_MEDIUM">בינוני</button>
+            <button class="filter-btn" data-sev="LOW" data-i18n="sev_LOW">נמוך</button>
+            <button class="filter-btn" data-sev="PASS" data-i18n="flt_pass">עבר / מידע</button>
+            <input type="text" id="finding-search" class="search-input" data-i18n-placeholder="search_ph" placeholder="חפש לפי חוק, מחרוזת, מנוע..." />
+          </div>
+
+          <div id="findings-list"></div>
+        </div>
+
+        <!-- Engine Execution Matrix -->
+        <div class="card">
+          <div class="card-header">
+            <div class="card-title">&#9881; <span data-i18n="card_engines">סיכום 12 מנועי הסריקה</span></div>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table">
+              <thead>
+                <tr>
+                  <th data-i18n="th_engine">מנוע</th>
+                  <th data-i18n="th_status">סטטוס</th>
+                  <th data-i18n="th_time">זמן</th>
+                  <th data-i18n="th_summary">סיכום</th>
+                </tr>
+              </thead>
+              <tbody id="engines-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- PE Sections -->
+        <div id="pe-card" class="card" style="display:none;">
+          <div class="card-header">
+            <div class="card-title">&#128295; <span data-i18n="card_pe">מבנה Sections של קובץ PE</span></div>
+            <span id="pe-meta-summary" class="mono ltr-block" style="font-size:12px; color:var(--text-muted);"></span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table ltr-block">
+              <thead>
+                <tr>
+                  <th>Section</th>
+                  <th>Virtual Addr</th>
+                  <th>Raw Size</th>
+                  <th>Virtual Size</th>
+                  <th>Permissions</th>
+                  <th>Entropy</th>
+                </tr>
+              </thead>
+              <tbody id="pe-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+
+        <!-- Archive Manifest -->
+        <div id="archive-card" class="card" style="display:none;">
+          <div class="card-header">
+            <div class="card-title">&#128230; <span data-i18n="card_archive">תוכן הארכיון</span></div>
+            <span id="archive-meta-summary" class="mono ltr-block" style="font-size:12px; color:var(--text-muted);"></span>
+          </div>
+          <div style="overflow-x:auto;">
+            <table class="data-table ltr-block">
+              <thead>
+                <tr>
+                  <th>Entry Path</th>
+                  <th>Compressed</th>
+                  <th>Uncompressed</th>
+                  <th>Ratio</th>
+                  <th>Encrypted</th>
+                </tr>
+              </thead>
+              <tbody id="archive-tbody"></tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== HISTORY VIEW ==================== -->
+    <section id="view-history" class="view-section">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">&#128337; <span data-i18n="history_title">היסטוריית סריקות מקומית (SQLite)</span></div>
+          <button id="refresh-history-btn" class="btn btn-secondary" type="button" data-i18n="refresh_btn">רענן</button>
+        </div>
+        <div style="overflow-x:auto;">
+          <table class="data-table">
+            <thead>
+              <tr>
+                <th data-i18n="th_date">תאריך</th>
+                <th data-i18n="th_filename">שם קובץ</th>
+                <th data-i18n="th_type">סוג אמיתי</th>
+                <th data-i18n="th_verdict">פסק דין</th>
+                <th data-i18n="th_score">ציון</th>
+                <th>SHA256</th>
+                <th data-i18n="th_actions">פעולות</th>
+              </tr>
+            </thead>
+            <tbody id="history-tbody"></tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== YARA RULES VIEW ==================== -->
+    <section id="view-rules" class="view-section">
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">&#10133; <span data-i18n="add_rule_title">הוספת חוק YARA מותאם אישית (מאומת בזמן אמת)</span></div>
+        </div>
+        <input id="new-rule-name" class="text-input mono ltr-block" placeholder="e.g., 99_my_custom_rule.yar" />
+        <textarea id="new-rule-content" class="code-input mono ltr-block" placeholder='rule My_Custom_Check {
+    meta:
+        severity = "HIGH"
+        description = "Explain exactly why this rule triggers"
+    strings:
+        $s1 = "suspicious_string" ascii nocase
+    condition:
+        $s1
+}'></textarea>
+        <button id="save-rule-btn" class="btn" type="button" data-i18n="save_rule_btn">אמת ושמור חוק YARA</button>
+        <div id="rule-status-msg" class="status-msg"></div>
+      </div>
+
+      <div id="rules-list-container"></div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

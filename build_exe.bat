@@ -1,0 +1,13 @@
+@echo off
+cd /d "%~dp0"
+echo Building standalone zero-dependency OpenScan-GlassBox.exe ...
+python -m PyInstaller --noconfirm --onefile --name "OpenScan-GlassBox" ^
+  --add-data "templates;templates" ^
+  --add-data "static;static" ^
+  --add-data "rules;rules" ^
+  --collect-binaries yara ^
+  --collect-submodules cryptography ^
+  app.py
+echo.
+echo Build complete! Standalone executable is at: dist\OpenScan-GlassBox.exe
+pause
