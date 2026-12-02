@@ -2,6 +2,25 @@ let currentReport = null;
 let batchReports = [];
 let activeSevFilter = "FAILURES";
 let currentLang = localStorage.getItem("openscan_lang") || "he";
+let currentTheme = localStorage.getItem("openscan_theme") || "dark";
+
+function applyTheme() {
+  document.documentElement.setAttribute("data-theme", currentTheme);
+  const btn = document.getElementById("theme-toggle-btn");
+  if (btn) {
+    if (currentTheme === "light") {
+      btn.textContent = currentLang === "he" ? "🌙 כהה" : "🌙 Dark";
+    } else {
+      btn.textContent = currentLang === "he" ? "☀ בהיר" : "☀ Light";
+    }
+  }
+}
+
+document.getElementById("theme-toggle-btn").addEventListener("click", () => {
+  currentTheme = currentTheme === "light" ? "dark" : "light";
+  localStorage.setItem("openscan_theme", currentTheme);
+  applyTheme();
+});
 
 const I18N = {
   he: {
@@ -275,6 +294,7 @@ function applyLanguage() {
   html.lang = currentLang;
   html.dir = currentLang === "he" ? "rtl" : "ltr";
   document.getElementById("lang-toggle-btn").textContent = t("lang_btn");
+  applyTheme();
 
   document.querySelectorAll("[data-i18n]").forEach((el) => {
     const k = el.getAttribute("data-i18n");
