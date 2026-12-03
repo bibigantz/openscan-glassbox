@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from collections import OrderedDict
 import datetime
 import hashlib
+import io
 import json
 import os
 import shutil
@@ -13,6 +15,7 @@ import tempfile
 import threading
 import urllib.parse
 import webbrowser
+import zipfile
 from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Flask, Response, jsonify, render_template, request
@@ -27,7 +30,7 @@ from scanners.yara_scanner import YARA_AVAILABLE, list_yara_rule_files
 
 # In-memory cache of recently scanned file bytes for interactive CDR sanitization (never written permanently to disk)
 SCAN_BYTES_CACHE: "OrderedDict[str, Tuple[str, bytes]]" = OrderedDict()
-MAX_CACHED_SCANS = 15
+MAX_CACHED_SCANS = 30
 MAX_CACHED_FILE_BYTES = 60 * 1024 * 1024
 
 
@@ -379,6 +382,144 @@ def api_vary_hash(scan_id: str):
         )
     except Exception as exc:
         return jsonify({"error": f"Hash variation failed: {exc}"}), 500
+
+
+@app.route("/api/scan/<scan_id>/ablation-set", methods=["POST"])
+def api_ablation_set(scan_id: str):
+    """
+    Generate an isolation / ablation bundle:
+      - 00_<base>_ONLY_NEW_HASH<ext> (only 1 benign random char, nothing removed)
+      - 01_<base>_NO_<CHECK_ID><ext> ... (one file per finding, removing ONLY that single finding)
+      - 99_<base>_CLEAN_ALL<ext>     (all findings removed together, if >1)
+      - 00_INDEX_SUMMARY.txt         (manifest listing every file, rule removed, and SHA256)
+    Supports JSON (default, for showDirectoryPicker) or ?format=zip fallback.
+    """
+    if scan_id not in SCAN_BYTES_CACHE:
+        return jsonify({"error": "Original file is no longer in RAM cache. Please re-upload the file first."}), 404
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute("SELECT report_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Scan not found."}), 404
+
+    body = request.get_json(silent=True) or {}
+    rep = json.loads(row[0])
+    filename, raw_bytes = SCAN_BYTES_CACHE[scan_id]
+    true_type = (rep.get("file_info") or {}).get("true_type", "unknown")
+    base, ext = os.path.splitext(filename)
+    safe_base = "".join(c if c.isalnum() or c in "._-" else "_" for c in base)
+
+    # Use user-selected check_ids, or default to ALL suspicious findings if none checked
+    req_ids = body.get("selected_check_ids") or []
+    if not req_ids:
+        seen = set()
+        req_ids = []
+        for f in rep.get("findings", []):
+            cid = f.get("check_id", "")
+            if f.get("severity") not in ("PASS", "INFO") and cid not in ("HASH-ALLOW", "HASH-BLOCK") and cid not in seen:
+                seen.add(cid)
+                req_ids.append(cid)
+
+    generated: List[Dict[str, Any]] = []
+    summary_lines = [
+        f"OpenScan Glass-Box — Isolation / Ablation Test Set",
+        f"Original File : {filename}",
+        f"Original SHA256: {(rep.get('file_info') or {}).get('sha256', '')}",
+        f"Generated At  : {datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')}",
+        "=" * 78,
+        "",
+    ]
+
+    # 1. File with ONLY new hash (1 random harmless char)
+    nh_bytes, _, _, nh_sha, nh_act = vary_hash_safely(raw_bytes, filename, true_type)
+    nh_name = f"00_{safe_base}_ONLY_NEW_HASH{ext}"
+    generated.append({
+        "filename": nh_name,
+        "check_id": "ONLY_NEW_HASH",
+        "sha256": nh_sha,
+        "actions": [nh_act],
+        "bytes": nh_bytes,
+    })
+    summary_lines.append(f"[00] {nh_name}")
+    summary_lines.append(f"     Purpose : Hash-only test (no findings removed)")
+    summary_lines.append(f"     Action  : {nh_act}")
+    summary_lines.append(f"     SHA256  : {nh_sha}\n")
+
+    # 2. One separate file per finding (removing ONLY that finding)
+    for idx, cid in enumerate(req_ids, start=1):
+        safe_cid = "".join(c if c.isalnum() or c in "_-" else "_" for c in cid)[:48]
+        c_bytes, c_suggested, c_actions = sanitize_file(raw_bytes, filename, rep, [cid])
+        _, c_ext = os.path.splitext(c_suggested)
+        out_fn = f"{idx:02d}_{safe_base}_NO_{safe_cid}{c_ext or ext}"
+        c_sha = hashlib.sha256(c_bytes).hexdigest()
+        generated.append({
+            "filename": out_fn,
+            "check_id": cid,
+            "sha256": c_sha,
+            "actions": c_actions,
+            "bytes": c_bytes,
+        })
+        summary_lines.append(f"[{idx:02d}] {out_fn}")
+        summary_lines.append(f"     Removed : {cid}")
+        summary_lines.append(f"     Actions : {'; '.join(c_actions)}")
+        summary_lines.append(f"     SHA256  : {c_sha}\n")
+
+    # 3. Bonus: ALL selected findings removed together (if >1)
+    if len(req_ids) > 1:
+        all_bytes, all_suggested, all_actions = sanitize_file(raw_bytes, filename, rep, req_ids)
+        _, all_ext = os.path.splitext(all_suggested)
+        all_fn = f"99_{safe_base}_CLEAN_ALL{all_ext or ext}"
+        all_sha = hashlib.sha256(all_bytes).hexdigest()
+        generated.append({
+            "filename": all_fn,
+            "check_id": "CLEAN_ALL",
+            "sha256": all_sha,
+            "actions": all_actions,
+            "bytes": all_bytes,
+        })
+        summary_lines.append(f"[99] {all_fn}")
+        summary_lines.append(f"     Removed : ALL ({', '.join(req_ids)})")
+        summary_lines.append(f"     Actions : {'; '.join(all_actions)}")
+        summary_lines.append(f"     SHA256  : {all_sha}\n")
+
+    # 4. Index summary text file
+    idx_bytes = "\n".join(summary_lines).encode("utf-8")
+    generated.append({
+        "filename": "00_INDEX_SUMMARY.txt",
+        "check_id": "INDEX",
+        "sha256": hashlib.sha256(idx_bytes).hexdigest(),
+        "actions": ["Manifest of all generated isolation files"],
+        "bytes": idx_bytes,
+    })
+
+    if request.args.get("format") == "zip":
+        zbuf = io.BytesIO()
+        with zipfile.ZipFile(zbuf, "w", zipfile.ZIP_DEFLATED) as zf:
+            for item in generated:
+                zf.writestr(item["filename"], item["bytes"])
+        zip_name = f"{safe_base}_isolation_set.zip"
+        return Response(
+            zbuf.getvalue(),
+            mimetype="application/zip",
+            headers={
+                "Content-Disposition": f'attachment; filename="{urllib.parse.quote(zip_name)}"',
+                "X-Sanitized-Filename": urllib.parse.quote(zip_name),
+                "Access-Control-Expose-Headers": "X-Sanitized-Filename",
+            },
+        )
+
+    return jsonify({
+        "count": len(generated),
+        "files": [
+            {
+                "filename": item["filename"],
+                "check_id": item["check_id"],
+                "sha256": item["sha256"],
+                "actions": item["actions"],
+                "content_b64": base64.b64encode(item["bytes"]).decode("ascii"),
+            }
+            for item in generated
+        ],
+    })
 
 
 @app.route("/api/scan/<scan_id>", methods=["DELETE"])

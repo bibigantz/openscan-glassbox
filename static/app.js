@@ -53,6 +53,7 @@ const I18N = {
     san_select_all: "בחר הכל",
     san_clear: "נקה בחירה",
     san_run_btn: "💾 הוצא ממצאים נבחרים ושמור קובץ חדש...",
+    san_ablation_btn: "📂 צור קובץ נפרד לכל ממצא + שינוי Hash בתיקייה...",
     hash_file_drop: "📄 או גרור לכאן / לחץ לבחירת קובץ — המערכת תחשב את ה-SHA256 ותוסיף אותו אוטומטית לרשימה שבחרת למעלה (Whitelist / Blacklist)",
     entropy_map_lbl: "מפת אנטרופיה לפי מקטעים (אדום >= 7.2 = דחוס / מוצפן / ארוז)",
     card_score_math: "חישוב ניקוד שקוף (על מה ירד ציון?)",
@@ -156,6 +157,7 @@ const I18N = {
     san_select_all: "Select All",
     san_clear: "Clear",
     san_run_btn: "💾 Remove Selected & Save Clean File...",
+    san_ablation_btn: "📂 Save 1 File Per Finding + New Hash to Folder...",
     hash_file_drop: "📄 Or drop / click to choose a file — SHA256 will be calculated and added automatically to the list selected above (Whitelist / Blacklist)",
     entropy_map_lbl: "Chunked Entropy Map (Red >= 7.2 = Packed / Encrypted)",
     card_score_math: "Transparent Score Breakdown (Why this score?)",
@@ -883,6 +885,78 @@ function triggerBlobDownload(blob, filename) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
+
+// ==================== ABLATION / ISOLATION SET (1 FILE PER FINDING + NEW HASH -> FOLDER) ====================
+document.getElementById("san-ablation-btn").addEventListener("click", async () => {
+  const msg = document.getElementById("sanitize-result-msg");
+  msg.className = "status-msg";
+  if (!currentReport) return;
+
+  const chosenIds = Array.from(selectedSanitizeIds); // empty = backend automatically uses ALL suspicious findings!
+
+  try {
+    // Prefer modern Folder Picker (asks user to pick a target folder and writes all files directly there!)
+    if (window.showDirectoryPicker) {
+      let dirHandle;
+      try {
+        dirHandle = await window.showDirectoryPicker({ mode: "readwrite" });
+      } catch (dirErr) {
+        if (dirErr && dirErr.name === "AbortError") {
+          msg.textContent = currentLang === "he" ? "בחירת התיקייה בוטלה." : "Folder selection cancelled.";
+          msg.className = "status-msg err";
+          return;
+        }
+        throw dirErr;
+      }
+
+      msg.textContent = currentLang === "he" ? "מייצר ושומר קובץ נפרד לכל ממצא + שינוי Hash..." : "Generating & saving 1 file per finding + new-hash copy...";
+      msg.className = "status-msg ok";
+
+      const res = await fetch(`/api/scan/${encodeURIComponent(currentReport.scan_id)}/ablation-set`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ selected_check_ids: chosenIds }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || "Ablation set generation failed");
+
+      const writtenNames = [];
+      for (const item of data.files || []) {
+        const binStr = atob(item.content_b64);
+        const bytes = new Uint8Array(binStr.length);
+        for (let i = 0; i < binStr.length; i++) bytes[i] = binStr.charCodeAt(i);
+        const fh = await dirHandle.getFileHandle(item.filename, { create: true });
+        const wr = await fh.createWritable();
+        await wr.write(bytes);
+        await wr.close();
+        writtenNames.push(item.filename);
+      }
+
+      msg.textContent = currentLang === "he"
+        ? `✓ נשמרו ${writtenNames.length} קבצים לתיקייה "${dirHandle.name}": ${writtenNames.join(" • ")}`
+        : `✓ Saved ${writtenNames.length} files to folder "${dirHandle.name}": ${writtenNames.join(" • ")}`;
+      msg.className = "status-msg ok";
+    } else {
+      // Fallback for browsers without showDirectoryPicker: download all files bundled as a single ZIP
+      const res = await fetch(`/api/scan/${encodeURIComponent(currentReport.scan_id)}/ablation-set?format=zip`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ selected_check_ids: chosenIds }),
+      });
+      if (!res.ok) throw new Error("Ablation ZIP generation failed");
+      const blob = await res.blob();
+      const zipName = decodeURIComponent(res.headers.get("X-Sanitized-Filename") || "isolation_set.zip");
+      triggerBlobDownload(blob, zipName);
+      msg.textContent = currentLang === "he"
+        ? `✓ הורד קובץ ZIP עם כל קבצי הבידוד (${zipName}).`
+        : `✓ Downloaded isolation set ZIP (${zipName}).`;
+      msg.className = "status-msg ok";
+    }
+  } catch (err) {
+    msg.textContent = "Error: " + err.message;
+    msg.className = "status-msg err";
+  }
+});
 
 // ==================== VARY HASH (1 RANDOM BENIGN CHAR) ====================
 document.getElementById("vary-hash-btn").addEventListener("click", async () => {

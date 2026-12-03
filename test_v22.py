@@ -118,7 +118,24 @@ def main():
         print(f"[OK] Vary-Hash {fn:12s} -> {r2['verdict']:6s} score={r2['risk_score']} | {act}")
         assert r2["verdict"] == "CLEAN"
 
-    print("\nALL V2.2 SANITIZER, WHITELIST & VARY-HASH TESTS PASSED!")
+    # 9. Ablation / Isolation Set (1 file per finding + ONLY_NEW_HASH + CLEAN_ALL + 00_INDEX_SUMMARY.txt)
+    r_abl = client.post(f"/api/scan/{r_pdf['scan_id']}/ablation-set", json={}).get_json()
+    fnames = [x["filename"] for x in r_abl["files"]]
+    print("[OK] Ablation Set files:", fnames)
+    assert any("ONLY_NEW_HASH" in n for n in fnames)
+    assert any("NO_PDF-001" in n for n in fnames)
+    assert any("NO_PDF-003" in n for n in fnames)
+    assert any("NO_PDF-OBF" in n for n in fnames)
+    assert any("CLEAN_ALL" in n for n in fnames)
+    assert "00_INDEX_SUMMARY.txt" in fnames
+
+    r_abl_zip = client.post(f"/api/scan/{r_pdf['scan_id']}/ablation-set?format=zip", json={})
+    assert r_abl_zip.status_code == 200
+    with zipfile.ZipFile(io.BytesIO(r_abl_zip.data), "r") as zf:
+        assert set(zf.namelist()) == set(fnames)
+    print("[OK] Ablation Set ZIP fallback verified")
+
+    print("\nALL V2.2 SANITIZER, WHITELIST, VARY-HASH & ABLATION TESTS PASSED!")
 
 
 if __name__ == "__main__":
