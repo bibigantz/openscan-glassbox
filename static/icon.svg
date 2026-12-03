@@ -1,0 +1,88 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <!-- Apple macOS Graphite Squircle Gradient -->
+    <linearGradient id="bgGrad" x1="80" y1="24" x2="432" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#2c2c30"/>
+      <stop offset="48%" stop-color="#17171a"/>
+      <stop offset="100%" stop-color="#09090b"/>
+    </linearGradient>
+
+    <!-- Subtle top-left Apple Blue ambient glow -->
+    <radialGradient id="blueGlow" cx="50%" cy="34%" r="54%">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0.34"/>
+      <stop offset="55%" stop-color="#0A84FF" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Specular Rim on Squircle -->
+    <linearGradient id="rimGrad" x1="256" y1="20" x2="256" y2="492" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#ffffff" stop-opacity="0.06"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.14"/>
+    </linearGradient>
+
+    <!-- Frosted Glass Shield Fill -->
+    <linearGradient id="shieldGlass" x1="160" y1="108" x2="352" y2="412" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.28"/>
+      <stop offset="45%" stop-color="#d8ecff" stop-opacity="0.13"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0.18"/>
+    </linearGradient>
+
+    <!-- Shield Glass Border -->
+    <linearGradient id="shieldStroke" x1="160" y1="100" x2="352" y2="410" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.82"/>
+      <stop offset="50%" stop-color="#7cc4ff" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0.78"/>
+    </linearGradient>
+
+    <!-- Inner Glass Facet Highlight -->
+    <linearGradient id="facetGrad" x1="148" y1="115" x2="270" y2="275" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0.34"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0.0"/>
+    </linearGradient>
+
+    <!-- Apple Blue Optical Scan Beam -->
+    <linearGradient id="beamGrad" x1="128" y1="260" x2="384" y2="260" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#409CFF" stop-opacity="0.95"/>
+      <stop offset="50%" stop-color="#e0f2ff" stop-opacity="1"/>
+      <stop offset="78%" stop-color="#409CFF" stop-opacity="0.95"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="beamHalo" x1="256" y1="224" x2="256" y2="296" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#0A84FF" stop-opacity="0"/>
+      <stop offset="50%" stop-color="#0A84FF" stop-opacity="0.36"/>
+      <stop offset="100%" stop-color="#0A84FF" stop-opacity="0"/>
+    </linearGradient>
+
+    <clipPath id="shieldClip">
+      <path d="M256 106 L372 148 V246 C372 325 322 384 256 410 C190 384 140 325 140 246 V148 L256 106 Z"/>
+    </clipPath>
+  </defs>
+
+  <!-- macOS Squircle Base -->
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#bgGrad)"/>
+  <rect x="20" y="20" width="472" height="472" rx="112" fill="url(#blueGlow)"/>
+  <rect x="21.5" y="21.5" width="469" height="469" rx="110.5" stroke="url(#rimGrad)" stroke-width="3"/>
+
+  <!-- Glass-Box Shield -->
+  <path d="M256 106 L372 148 V246 C372 325 322 384 256 410 C190 384 140 325 140 246 V148 L256 106 Z"
+        fill="url(#shieldGlass)" stroke="url(#shieldStroke)" stroke-width="6" stroke-linejoin="round"/>
+
+  <!-- Internal Glass Prism Reflections + Scan Beam -->
+  <g clip-path="url(#shieldClip)">
+    <!-- Upper glass specular facet -->
+    <path d="M135 100 H256 V415 H135 Z" fill="url(#facetGrad)"/>
+    <!-- Subtle inner glass grid / lens lines -->
+    <circle cx="256" cy="248" r="64" stroke="#ffffff" stroke-opacity="0.16" stroke-width="2.5"/>
+    <circle cx="256" cy="248" r="34" stroke="#64d2ff" stroke-opacity="0.38" stroke-width="2.5"/>
+    <!-- Optical scan beam halo & crisp line -->
+    <rect x="130" y="224" width="252" height="72" fill="url(#beamHalo)"/>
+    <rect x="128" y="256" width="256" height="6" rx="3" fill="url(#beamGrad)"/>
+  </g>
+
+  <!-- Crisp center glass verification dot -->
+  <circle cx="256" cy="259" r="9" fill="#ffffff" fill-opacity="0.95"/>
+  <circle cx="256" cy="259" r="16" stroke="#409CFF" stroke-opacity="0.65" stroke-width="2.5"/>
+</svg>
