@@ -19,6 +19,10 @@ Unlike closed-source scanners (such as OPSWAT MetaDefender) that only return opa
 
 > Everything runs **100% offline** — zero internet access, zero cloud uploads, zero Python or external libraries required.
 
+### Documentation / מדריכים
+- **[מדריך ונוהל שימוש מלא בעברית (עם צילומי מסך ודוגמאות)](USER_GUIDE_HE.md)**
+- **[נוהל עדכון חוקי YARA לעמדות מנותקות (Air-Gap)](UPDATING_RULES.md)**
+
 ---
 
 ## Run From Source / Build Yourself
