@@ -567,6 +567,59 @@ code, pre, .mono {
   animation: findingPulse 1.4s ease-out 2;
   border-color: var(--accent);
 }
+
+/* 5-Line Script Code Context Viewer */
+.code-ctx {
+  margin-top: 8px;
+  border: 1px solid #1e293b;
+  border-radius: 7px;
+  background: #04070d;
+  overflow-x: auto;
+  font-size: 12px;
+  line-height: 1.5;
+}
+html[data-theme="light"] .code-ctx {
+  background: #f8fafc;
+  border-color: #cbd5e1;
+}
+.code-ctx-line {
+  display: flex;
+  padding: 1px 10px;
+  white-space: pre;
+}
+.code-ctx-line.is-match {
+  background: rgba(239, 68, 68, 0.16);
+  border-left: 3px solid var(--crit);
+}
+.code-ctx-ln {
+  width: 44px;
+  flex-shrink: 0;
+  color: #64748b;
+  user-select: none;
+  text-align: right;
+  padding-right: 12px;
+}
+.code-ctx-line.is-match .code-ctx-ln {
+  color: var(--crit);
+  font-weight: 700;
+}
+.code-ctx-txt {
+  color: #e2e8f0;
+}
+html[data-theme="light"] .code-ctx-txt {
+  color: #0f172a;
+}
+.code-hl {
+  background: rgba(239, 68, 68, 0.45);
+  color: #fff;
+  border-radius: 3px;
+  padding: 0 2px;
+  font-weight: 700;
+}
+html[data-theme="light"] .code-hl {
+  background: rgba(220, 38, 38, 0.25);
+  color: #991b1b;
+}
 .pts-badge {
   font-weight: 800;
   color: var(--crit);

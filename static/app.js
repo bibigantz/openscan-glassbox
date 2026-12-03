@@ -712,6 +712,23 @@ document.querySelectorAll(".filter-btn").forEach((btn) => {
 });
 document.getElementById("finding-search").addEventListener("input", renderFindings);
 
+function renderCodeContext(ctxLines) {
+  if (!ctxLines || !ctxLines.length) return "";
+  return `<div class="code-ctx mono ltr-block">${ctxLines.map((row) => {
+    let textHtml = esc(row.text);
+    if (row.is_match && row.highlight) {
+      const hlEsc = esc(row.highlight);
+      // Highlight all occurrences of the offending token/character (case-insensitive for keywords)
+      const re = new RegExp(hlEsc.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "gi");
+      textHtml = textHtml.replace(re, (m) => `<mark class="code-hl">${m}</mark>`);
+    }
+    return `<div class="code-ctx-line ${row.is_match ? "is-match" : ""}">
+      <span class="code-ctx-ln">${row.line}</span>
+      <span class="code-ctx-txt">${textHtml || " "}</span>
+    </div>`;
+  }).join("")}</div>`;
+}
+
 function renderFindings() {
   if (!currentReport) return;
   const q = (document.getElementById("finding-search").value || "").toLowerCase().trim();
@@ -750,6 +767,7 @@ function renderFindings() {
             ? `<button class="hex-toggle" type="button" onclick="toggleHex('${hexId}', this)">${esc(t("show_hex"))}</button>
                <pre id="${hexId}" class="hex-pre mono ltr-block">${esc(ev.hex_context)}</pre>`
             : "";
+          const codeBlock = ev.code_context ? renderCodeContext(ev.code_context) : "";
           return `
             <div class="evidence-item">
               <div class="ev-row">
@@ -757,6 +775,7 @@ function renderFindings() {
                 ${locBadge}
               </div>
               <div class="ev-val mono ltr-block">${esc(ev.value)}</div>
+              ${codeBlock}
               ${hexBlock}
             </div>`;
         })

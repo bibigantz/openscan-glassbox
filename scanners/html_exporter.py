@@ -30,9 +30,16 @@ def render_standalone_html_report(report: Dict[str, Any]) -> str:
                 loc.append(f"Line {ev['line']}")
             loc_str = f" ({', '.join(loc)})" if loc else ""
             hex_block = f'<pre class="hex">{_e(ev["hex_context"])}</pre>' if ev.get("hex_context") else ""
+            code_block = ""
+            if ev.get("code_context"):
+                c_lines = []
+                for row in ev["code_context"]:
+                    marker = ">>" if row.get("is_match") else "  "
+                    c_lines.append(f"{marker}{row.get('line', ''):>4} | {row.get('text', '')}")
+                code_block = f'<pre class="hex">{_e(chr(10).join(c_lines))}</pre>'
             ev_rows.append(
                 f'<div class="ev"><strong>{_e(ev.get("label"))}{_e(loc_str)}:</strong> '
-                f'<code>{_e(ev.get("value"))}</code>{hex_block}</div>'
+                f'<code>{_e(ev.get("value"))}</code>{code_block}{hex_block}</div>'
             )
         rec = f'<div class="rec"><strong>Recommendation:</strong> {_e(f["recommendation"])}</div>' if f.get("recommendation") else ""
         findings_html.append(

@@ -178,6 +178,24 @@ SCRIPT_RULES: List[Tuple[str, str, str, str, str, str]] = [
 ]
 
 
+def _build_code_context(lines: List[str], target_idx_1based: int, highlight: str = "", radius: int = 2) -> List[dict]:
+    """Build a 5-line code window (target +/- radius) with line numbers and highlight token."""
+    start = max(1, target_idx_1based - radius)
+    end = min(len(lines), target_idx_1based + radius)
+    ctx = []
+    for ln in range(start, end + 1):
+        raw = lines[ln - 1]
+        if len(raw) > 260:
+            raw = raw[:257] + "..."
+        ctx.append({
+            "line": ln,
+            "text": raw,
+            "is_match": ln == target_idx_1based,
+            "highlight": highlight if ln == target_idx_1based else "",
+        })
+    return ctx
+
+
 def scan_script(data: bytes, filename: str, true_type: str) -> EngineResult:
     t0 = time.perf_counter()
     _, ext = os.path.splitext(filename.lower())
@@ -200,7 +218,6 @@ def scan_script(data: bytes, filename: str, true_type: str) -> EngineResult:
     findings: List[Finding] = []
 
     for check_id, pattern, title, severity, category, desc in SCRIPT_RULES:
-        # Avoid triggering generic <script> warning on benign non-web code comments unless relevant
         if check_id == "SCR-WEB-001" and ext not in (".html", ".htm", ".svg", ".xml", ".hta", ".jsp", ".md", ".txt", ""):
             continue
         if check_id == "SCR-CSS-001" and ext not in (".css", ".scss", ".html", ".htm", ".svg"):
@@ -213,14 +230,16 @@ def scan_script(data: bytes, filename: str, true_type: str) -> EngineResult:
         for idx, line in enumerate(lines, start=1):
             m = rx.search(line)
             if m:
+                matched_tok = m.group(0)
                 preview = line.strip()
                 if len(preview) > 220:
                     start = max(0, m.start() - 40)
                     preview = "..." + line[start:start + 200].strip() + "..."
                 hit_evidences.append(Evidence(
-                    label=f"Line {idx} (matched: {m.group(0)[:50]})",
+                    label=f"Line {idx} (matched: {matched_tok[:50]})",
                     value=preview,
                     line=idx,
+                    code_context=_build_code_context(lines, idx, highlight=matched_tok[:80], radius=2),
                 ))
                 if len(hit_evidences) >= 6:
                     break
@@ -240,6 +259,23 @@ def scan_script(data: bytes, filename: str, true_type: str) -> EngineResult:
     caret_count = text.count("^")
     backtick_count = text.count("`")
     if (ext in (".bat", ".cmd") and caret_count > 30) or (ext in (".ps1", ".psm1") and backtick_count > 25):
+        obf_char = "^" if ext in (".bat", ".cmd") else "`"
+        obf_name = "Caret (^)" if obf_char == "^" else "Backtick (`)"
+        # Find top 3 lines with the most escape characters so user sees EXACTLY where they are!
+        scored_lines = sorted(
+            [(i, ln.count(obf_char), ln) for i, ln in enumerate(lines, start=1) if ln.count(obf_char) > 0],
+            key=lambda x: -x[1],
+        )[:3]
+        obf_evidences = [
+            Evidence(label=f"Total {obf_name} count", value=f"{caret_count if obf_char == '^' else backtick_count} occurrences across {len(lines)} lines"),
+        ]
+        for ln_no, cnt, ln_txt in scored_lines:
+            obf_evidences.append(Evidence(
+                label=f"Line {ln_no} ({cnt}x '{obf_char}' escape chars)",
+                value=ln_txt.strip()[:220],
+                line=ln_no,
+                code_context=_build_code_context(lines, ln_no, highlight=obf_char, radius=2),
+            ))
         findings.append(Finding(
             check_id="SCR-OBF",
             engine="Script & Source Analysis",
@@ -247,10 +283,8 @@ def scan_script(data: bytes, filename: str, true_type: str) -> EngineResult:
             severity="HIGH",
             category="Script Obfuscation",
             description="Excessive use of caret (^) or backtick (`) escape characters is a classic technique to break keyword signatures in Batch/PowerShell.",
-            evidence=[
-                Evidence(label="Caret (^) count", value=str(caret_count)),
-                Evidence(label="Backtick (`) count", value=str(backtick_count)),
-            ],
+            evidence=obf_evidences,
+            recommendation="Inspect the highlighted lines below after removing escape characters to see the true command.",
         ))
 
     if not findings:

@@ -3,7 +3,9 @@ from __future__ import annotations
 import datetime
 import io
 import os
+import subprocess
 import tarfile
+import tempfile
 import time
 import uuid
 import zipfile
@@ -28,6 +30,117 @@ MAX_RECURSION_DEPTH = 3
 MAX_INNER_FILES_PER_ARCHIVE = 40
 MAX_INNER_FILE_SIZE = 15 * 1024 * 1024       # 15 MB per inner file
 MAX_TOTAL_EXTRACTED_BYTES = 50 * 1024 * 1024 # 50 MB total in memory
+RECURSIVE_CONTAINER_TYPES = ("zip", "tar", "gzip", "bzip2", "xz", "7z", "rar", "iso")
+
+
+def _extract_iso9660_in_memory(data: bytes, budget: List[int]) -> List[Tuple[str, bytes]]:
+    """
+    Pure-Python ISO-9660 reader operating 100% in memory (no disk writes, no execution).
+    Walks Primary Volume Descriptor (sector 16 = 0x8000) and extracts regular file slices.
+    """
+    SECTOR = 2048
+    if len(data) < 0x8000 + 200 or data[0x8001:0x8006] != b"CD001":
+        return []
+    # Root directory record sits at PVD + 156 (34 bytes)
+    pvd = data[0x8000:0x8000 + SECTOR]
+    root_rec = pvd[156:190]
+    root_lba = int.from_bytes(root_rec[2:6], "little")
+    root_size = int.from_bytes(root_rec[10:14], "little")
+
+    members: List[Tuple[str, bytes]] = []
+    visited_lbas = set()
+
+    def _walk_dir(lba: int, size: int, prefix: str, dir_depth: int) -> None:
+        if dir_depth > 6 or lba in visited_lbas or len(members) >= MAX_INNER_FILES_PER_ARCHIVE:
+            return
+        visited_lbas.add(lba)
+        base = lba * SECTOR
+        end = min(len(data), base + size)
+        pos = base
+        while pos < end and len(members) < MAX_INNER_FILES_PER_ARCHIVE:
+            rec_len = data[pos]
+            if rec_len == 0:
+                # Advance to next 2048-byte sector boundary
+                next_sec = ((pos // SECTOR) + 1) * SECTOR
+                if next_sec >= end:
+                    break
+                pos = next_sec
+                continue
+            if pos + rec_len > end or rec_len < 34:
+                break
+            rec = data[pos:pos + rec_len]
+            pos += rec_len
+
+            entry_lba = int.from_bytes(rec[2:6], "little")
+            entry_size = int.from_bytes(rec[10:14], "little")
+            flags = rec[25]
+            name_len = rec[32]
+            raw_name = rec[33:33 + name_len]
+
+            # Skip '.' (0x00) and '..' (0x01)
+            if raw_name in (b"\x00", b"\x01"):
+                continue
+            name = raw_name.decode("latin-1", errors="ignore").split(";")[0].rstrip(".")
+            if not name:
+                continue
+            full_name = f"{prefix}/{name}" if prefix else name
+            is_dir = bool(flags & 0x02)
+
+            if is_dir:
+                _walk_dir(entry_lba, entry_size, full_name, dir_depth + 1)
+            else:
+                if entry_size > MAX_INNER_FILE_SIZE or entry_size > budget[0]:
+                    continue
+                fstart = entry_lba * SECTOR
+                fend = fstart + entry_size
+                if 0 <= fstart < fend <= len(data):
+                    raw = data[fstart:fend]
+                    budget[0] -= len(raw)
+                    members.append((full_name, raw))
+
+    _walk_dir(root_lba, root_size, "", 0)
+    return members
+
+
+def _extract_via_bsdtar_stream(data: bytes, ext: str, budget: List[int]) -> Tuple[List[Tuple[str, bytes]], List[str]]:
+    """
+    Safely read members from 7z/RAR/UDF-ISO using Windows built-in bsdtar (tar -tf + tar -xOf).
+    Streams each member directly to stdout in memory — NEVER extracts inner files to disk.
+    """
+    members: List[Tuple[str, bytes]] = []
+    notes: List[str] = []
+    tmp = None
+    try:
+        fd, tmp = tempfile.mkstemp(prefix="openscan_rec_", suffix=ext or ".bin")
+        os.close(fd)
+        with open(tmp, "wb") as f:
+            f.write(data)
+
+        ls = subprocess.run(["tar", "-tf", tmp], capture_output=True, text=True, timeout=12)
+        if ls.returncode != 0 or not ls.stdout.strip():
+            return [], [f"bsdtar could not list {ext}: {(ls.stderr or '').strip()[:120]}"]
+
+        entry_names = [ln.strip() for ln in ls.stdout.splitlines() if ln.strip() and not ln.strip().endswith("/")]
+        for entry in entry_names[:MAX_INNER_FILES_PER_ARCHIVE]:
+            if budget[0] <= 0:
+                break
+            ex = subprocess.run(["tar", "-xOf", tmp, entry], capture_output=True, timeout=12)
+            if ex.returncode == 0 and ex.stdout is not None:
+                raw = ex.stdout
+                if len(raw) > MAX_INNER_FILE_SIZE or len(raw) > budget[0]:
+                    notes.append(f"Skipped large entry '{entry}' ({len(raw):,} B).")
+                    continue
+                budget[0] -= len(raw)
+                members.append((entry, raw))
+    except Exception as exc:
+        notes.append(f"bsdtar stream error: {exc}")
+    finally:
+        if tmp and os.path.exists(tmp):
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+    return members, notes
 
 
 def _extract_inner_members(
@@ -93,6 +206,21 @@ def _extract_inner_members(
         except Exception:
             pass
 
+    elif true_type == "iso":
+        # Pure-Python ISO-9660 reader first; fallback to bsdtar stdout stream for Joliet/UDF ISOs
+        iso_members = _extract_iso9660_in_memory(data, budget)
+        if iso_members:
+            members.extend(iso_members)
+        else:
+            b_members, b_notes = _extract_via_bsdtar_stream(data, ".iso", budget)
+            members.extend(b_members)
+            notes.extend(b_notes)
+
+    elif true_type in ("7z", "rar"):
+        b_members, b_notes = _extract_via_bsdtar_stream(data, f".{true_type}", budget)
+        members.extend(b_members)
+        notes.extend(b_notes)
+
     return members, notes
 
 
@@ -142,7 +270,7 @@ def _scan_recursive_children(
 ) -> None:
     if depth > MAX_RECURSION_DEPTH or budget[0] <= 0:
         return
-    if parent_true_type not in ("zip", "tar", "gzip", "bzip2", "xz"):
+    if parent_true_type not in RECURSIVE_CONTAINER_TYPES:
         return
 
     members, _ = _extract_inner_members(data, parent_filename, parent_true_type, password, budget)
@@ -187,7 +315,7 @@ def _scan_recursive_children(
         bubbled_findings.extend(child_alerts)
 
         # Recurse deeper if this inner file is itself an archive
-        if child_true_type in ("zip", "tar", "gzip", "bzip2", "xz") and depth < MAX_RECURSION_DEPTH:
+        if child_true_type in RECURSIVE_CONTAINER_TYPES and depth < MAX_RECURSION_DEPTH:
             _scan_recursive_children(
                 data=raw,
                 parent_filename=inner_basename,
@@ -227,10 +355,10 @@ def run_full_scan(
     # Step 2: Optional local Windows Defender CLI (never executes the file, -DisableRemediation)
     engine_results.append(scan_defender(file_path, enabled=enable_defender))
 
-    # Step 3: Safe in-memory recursive archive scanning (depth <= 3)
+    # Step 3: Safe in-memory recursive archive scanning (depth <= 3, including ZIP/TAR/GZ/BZ2/XZ/7z/RAR/ISO)
     archive_tree: List[Dict[str, Any]] = []
     recursive_findings: List[Finding] = []
-    if true_type in ("zip", "tar", "gzip", "bzip2", "xz"):
+    if true_type in RECURSIVE_CONTAINER_TYPES:
         budget = [MAX_TOTAL_EXTRACTED_BYTES]
         _scan_recursive_children(
             data=data,

@@ -32,9 +32,10 @@ class Evidence:
     offset: Optional[int] = None          # Byte offset in file
     line: Optional[int] = None            # Line number (for text/scripts)
     hex_context: Optional[str] = None     # Hex + ASCII dump around offset
+    code_context: Optional[List[Dict[str, Any]]] = None  # 5-line code window [{line, text, match, highlight}]
 
     def to_dict(self) -> Dict[str, Any]:
-        d = {
+        d: Dict[str, Any] = {
             "label": self.label,
             "value": self.value,
         }
@@ -45,6 +46,8 @@ class Evidence:
             d["line"] = self.line
         if self.hex_context:
             d["hex_context"] = self.hex_context
+        if self.code_context:
+            d["code_context"] = self.code_context
         return d
 
 
