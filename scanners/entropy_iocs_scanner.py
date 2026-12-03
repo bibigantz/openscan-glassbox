@@ -124,7 +124,10 @@ def scan_entropy_and_iocs(data: bytes, true_type: str) -> EngineResult:
         # Filter out standard XML schema URLs when deciding severity
         non_schema_urls = [
             (u, off) for u, off in urls
-            if not any(d in u.lower() for d in ("schemas.openxmlformats.org", "schemas.microsoft.com", "www.w3.org/2000/xmlns", "purl.org/dc", "ns.adobe.com"))
+            if not any(d in u.lower() for d in (
+                "schemas.openxmlformats.org", "schemas.microsoft.com", "www.w3.org/2000/xmlns",
+                "www.w3.org/2000/svg", "www.w3.org/1999/xlink", "purl.org/dc", "ns.adobe.com",
+            ))
         ]
         if non_schema_urls:
             findings.append(Finding(

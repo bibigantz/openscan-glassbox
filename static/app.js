@@ -1,5 +1,6 @@
 let currentReport = null;
 let batchReports = [];
+let selectedSanitizeIds = new Set();
 let activeSevFilter = "FAILURES";
 let currentLang = localStorage.getItem("openscan_lang") || "he";
 let currentTheme = localStorage.getItem("openscan_theme") || "dark";
@@ -28,7 +29,7 @@ const I18N = {
     brand_sub: "סורק קבצים 100% אופליין ושקוף — לדעת בדיוק על מה הקובץ נפל",
     nav_scanner: "סורק קבצים",
     nav_history: "היסטוריה",
-    nav_hashes: "Allowlist / Blocklist",
+    nav_hashes: "Whitelist / Blacklist",
     nav_rules: "חוקי YARA",
     offline_badge: "100% אופליין",
     offline_tip: "אפס קריאות לרשת. הכל רץ מקומית על המחשב שלך.",
@@ -44,8 +45,14 @@ const I18N = {
     export_html: "ייצוא דוח HTML להדפסה / PDF",
     export_json: "ייצוא דוח JSON",
     card_identity: "זהות הקובץ, Hashes ומפת אנטרופיה",
-    btn_add_allow: "+ הוסף SHA256 ל-Allowlist",
-    btn_add_block: "+ הוסף SHA256 ל-Blocklist",
+    btn_add_allow: "+ הוסף ל-Whitelist",
+    btn_add_block: "+ הוסף ל-Blacklist",
+    btn_remove_policy: "✖ הסר מ-Whitelist / Blacklist",
+    san_bar_title: "🧹 הלבנת קובץ סלקטיבית (הסרת חלקים זדוניים):",
+    san_select_all: "בחר הכל",
+    san_clear: "נקה בחירה",
+    san_run_btn: "💾 הוצא ממצאים נבחרים ושמור קובץ חדש...",
+    hash_file_drop: "📄 או גרור לכאן / לחץ לבחירת קובץ — המערכת תחשב את ה-SHA256 ותוסיף אותו אוטומטית לרשימה שבחרת למעלה (Whitelist / Blacklist)",
     entropy_map_lbl: "מפת אנטרופיה לפי מקטעים (אדום >= 7.2 = דחוס / מוצפן / ארוז)",
     card_score_math: "חישוב ניקוד שקוף (על מה ירד ציון?)",
     card_tree: "עץ סריקה רקורסיבית בתוך הארכיון (בזיכרון בלבד)",
@@ -140,8 +147,14 @@ const I18N = {
     export_html: "Export Printable HTML / PDF",
     export_json: "Export JSON Report",
     card_identity: "File Identity, Hashes & Entropy Profile",
-    btn_add_allow: "+ Add SHA256 to Allowlist",
-    btn_add_block: "+ Add SHA256 to Blocklist",
+    btn_add_allow: "+ Add to Whitelist",
+    btn_add_block: "+ Add to Blacklist",
+    btn_remove_policy: "✖ Remove from Whitelist / Blacklist",
+    san_bar_title: "🧹 Selective File Sanitization (Remove Malicious Parts):",
+    san_select_all: "Select All",
+    san_clear: "Clear",
+    san_run_btn: "💾 Remove Selected & Save Clean File...",
+    hash_file_drop: "📄 Or drop / click to choose a file — SHA256 will be calculated and added automatically to the list selected above (Whitelist / Blacklist)",
     entropy_map_lbl: "Chunked Entropy Map (Red >= 7.2 = Packed / Encrypted)",
     card_score_math: "Transparent Score Breakdown (Why this score?)",
     card_tree: "Recursive Archive Scan Tree (In-Memory Only)",
@@ -485,18 +498,59 @@ function selectBatchReport(idx) {
 
 function renderReport(report) {
   currentReport = report;
+  selectedSanitizeIds = new Set();
   const wrap = document.getElementById("report-wrap");
   wrap.classList.add("active");
+  const sanMsg = document.getElementById("sanitize-result-msg");
+  if (sanMsg) { sanMsg.className = "status-msg"; sanMsg.textContent = ""; }
 
   const vKey = report.verdict.split(" ")[0];
   const counts = report.severity_counts || {};
   const failCount = (counts.CRITICAL || 0) + (counts.HIGH || 0) + (counts.MEDIUM || 0) + (counts.LOW || 0);
 
+  // Prominent Whitelist / Blacklist Banner Pill & Remove Button
+  const polPill = document.getElementById("policy-banner-pill");
+  const rmPolBtn = document.getElementById("quick-remove-policy-btn");
+  const polLabel = (report.hash_policy && report.hash_policy.label) ? ` (${report.hash_policy.label})` : "";
+
+  if (report.allowlisted) {
+    polPill.style.display = "inline-flex";
+    polPill.className = "policy-pill wl";
+    polPill.textContent = currentLang === "he" ? `✓ ברשימה לבנה (WHITELISTED)${polLabel}` : `✓ WHITELISTED${polLabel}`;
+    rmPolBtn.style.display = "inline-block";
+  } else if (report.blocklisted) {
+    polPill.style.display = "inline-flex";
+    polPill.className = "policy-pill bl";
+    polPill.textContent = currentLang === "he" ? `⛔ ברשימה שחורה (BLACKLISTED)${polLabel}` : `⛔ BLACKLISTED${polLabel}`;
+    rmPolBtn.style.display = "inline-block";
+  } else {
+    polPill.style.display = "none";
+    rmPolBtn.style.display = "none";
+  }
+
   // Quick Summary
   const qs = document.getElementById("quick-summary");
   qs.className = `quick-summary qs-${vKey}`;
-  const qsFn = I18N[currentLang][`qs_${vKey}`] || I18N[currentLang].qs_CLEAN;
-  qs.innerHTML = `<strong>${esc(t("verdict_" + vKey))}:</strong> ${esc(qsFn(failCount))}`;
+  if (report.allowlisted) {
+    qs.innerHTML = currentLang === "he"
+      ? `<strong>✓ הקובץ נמצא ב-Whitelist (רשימה לבנה)${esc(polLabel)}:</strong> הקובץ מאושר לשימוש והציון אופס ל-0. כל הממצאים הטכניים עדיין מוצגים למטה בשקיפות מלאה.`
+      : `<strong>✓ File is WHITELISTED${esc(polLabel)}:</strong> Explicitly trusted in your local Whitelist (score overridden to 0). All technical checks remain visible below.`;
+  } else if (report.blocklisted) {
+    qs.innerHTML = currentLang === "he"
+      ? `<strong>⛔ הקובץ נמצא ב-Blacklist (רשימה שחורה)${esc(polLabel)}:</strong> קובץ זה חסום במפורש לפי רשימת ה-SHA256 המקומית שלך — אל תפתח או תריץ.`
+      : `<strong>⛔ File is BLACKLISTED${esc(polLabel)}:</strong> Explicitly blocked by your local SHA256 Blacklist — do not open or execute.`;
+  } else {
+    const qsFn = I18N[currentLang][`qs_${vKey}`] || I18N[currentLang].qs_CLEAN;
+    qs.innerHTML = `<strong>${esc(t("verdict_" + vKey))}:</strong> ${esc(qsFn(failCount))}`;
+  }
+
+  // Show/hide Selective Sanitize Bar
+  const sanBar = document.getElementById("sanitize-bar");
+  const selectable = (report.findings || []).filter((f) => !["PASS", "INFO", "HASH-ALLOW", "HASH-BLOCK"].includes(f.severity) && !["HASH-ALLOW", "HASH-BLOCK"].includes(f.check_id));
+  if (sanBar) {
+    sanBar.style.display = (report.can_sanitize && selectable.length > 0) ? "flex" : "none";
+    updateSanitizeCount();
+  }
 
   // Verdict Banner
   document.getElementById("verdict-banner").className = `verdict-banner v-${vKey}`;
@@ -687,9 +741,11 @@ function renderStrings() {
     .join("");
 }
 
-// Quick Allowlist / Blocklist buttons from current scan
+// Quick Whitelist / Blacklist / Remove Policy buttons (instant live UI refresh!)
 document.getElementById("quick-allow-btn").addEventListener("click", () => quickAddHash("allow"));
 document.getElementById("quick-block-btn").addEventListener("click", () => quickAddHash("block"));
+document.getElementById("quick-remove-policy-btn").addEventListener("click", quickRemoveHashPolicy);
+
 async function quickAddHash(listType) {
   if (!currentReport || !currentReport.file_info || !currentReport.file_info.sha256) return;
   const sha = currentReport.file_info.sha256;
@@ -699,7 +755,127 @@ async function quickAddHash(listType) {
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ sha256: sha, list_type: listType, label }),
   });
-  alert(currentLang === "he" ? `ה-SHA256 נוסף ל-${listType === "allow" ? "Allowlist" : "Blocklist"}!` : `Added SHA256 to ${listType}list!`);
+  // Immediately refresh current report with the new Whitelist/Blacklist status!
+  const ref = await fetch(`/api/scan/${encodeURIComponent(currentReport.scan_id)}/refresh-policy`, { method: "POST" });
+  if (ref.ok) {
+    const updated = await ref.json();
+    renderReport(updated);
+  }
+}
+
+async function quickRemoveHashPolicy() {
+  if (!currentReport || !currentReport.file_info || !currentReport.file_info.sha256) return;
+  const sha = currentReport.file_info.sha256;
+  await fetch(`/api/hashes/${encodeURIComponent(sha)}`, { method: "DELETE" });
+  const ref = await fetch(`/api/scan/${encodeURIComponent(currentReport.scan_id)}/refresh-policy`, { method: "POST" });
+  if (ref.ok) {
+    const updated = await ref.json();
+    renderReport(updated);
+  }
+}
+
+// ==================== SELECTIVE SANITIZE (CDR) ====================
+function updateSanitizeCount() {
+  const el = document.getElementById("san-selected-count");
+  if (!el) return;
+  const n = selectedSanitizeIds.size;
+  el.textContent = currentLang === "he" ? `${n} ממצאים נבחרו להסרה` : `${n} selected to remove`;
+}
+
+function toggleSanitizeFinding(checkId, checked) {
+  if (checked) selectedSanitizeIds.add(checkId);
+  else selectedSanitizeIds.delete(checkId);
+  updateSanitizeCount();
+}
+
+document.getElementById("san-select-all-btn").addEventListener("click", () => {
+  if (!currentReport) return;
+  (currentReport.findings || []).forEach((f) => {
+    if (f.severity !== "PASS" && f.severity !== "INFO" && !["HASH-ALLOW", "HASH-BLOCK"].includes(f.check_id)) {
+      selectedSanitizeIds.add(f.check_id);
+    }
+  });
+  renderFindings();
+  updateSanitizeCount();
+});
+
+document.getElementById("san-clear-btn").addEventListener("click", () => {
+  selectedSanitizeIds.clear();
+  renderFindings();
+  updateSanitizeCount();
+});
+
+document.getElementById("san-run-btn").addEventListener("click", async () => {
+  const msg = document.getElementById("sanitize-result-msg");
+  msg.className = "status-msg";
+  if (!currentReport || selectedSanitizeIds.size === 0) {
+    msg.textContent = currentLang === "he"
+      ? "סמן לפחות ממצא חשוד אחד (תיבת הסימון ליד כל ממצא) כדי להוציא אותו מהקובץ."
+      : "Select at least one suspicious finding checkbox first.";
+    msg.className = "status-msg err";
+    return;
+  }
+
+  try {
+    const res = await fetch(`/api/scan/${encodeURIComponent(currentReport.scan_id)}/sanitize`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ selected_check_ids: Array.from(selectedSanitizeIds) }),
+    });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || "Sanitization failed");
+    }
+
+    const blob = await res.blob();
+    const cleanName = decodeURIComponent(res.headers.get("X-Sanitized-Filename") || "sanitized_file");
+    let actions = [];
+    try {
+      actions = JSON.parse(decodeURIComponent(res.headers.get("X-Sanitized-Actions") || "[]"));
+    } catch (_) {}
+
+    // Ask the user EXACTLY where to save the new clean file via File System Access API ("Save As" dialog)
+    let savedWhere = cleanName;
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: cleanName });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        savedWhere = handle.name || cleanName;
+      } catch (pickerErr) {
+        if (pickerErr && pickerErr.name === "AbortError") {
+          msg.textContent = currentLang === "he" ? "השמירה בוטלה על ידי המשתמש." : "Save cancelled by user.";
+          msg.className = "status-msg err";
+          return;
+        }
+        // Fallback to standard browser download
+        triggerBlobDownload(blob, cleanName);
+      }
+    } else {
+      triggerBlobDownload(blob, cleanName);
+    }
+
+    const actText = actions.length ? " | " + actions.join(" • ") : "";
+    msg.textContent = currentLang === "he"
+      ? `✓ הקובץ הנקי נשמר בהצלחה (${savedWhere})! פעולות שבוצעו:${actText}`
+      : `✓ Clean file saved (${savedWhere})! Actions taken:${actText}`;
+    msg.className = "status-msg ok";
+  } catch (err) {
+    msg.textContent = "Error: " + err.message;
+    msg.className = "status-msg err";
+  }
+});
+
+function triggerBlobDownload(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
 
 // Findings Filter & Render
@@ -782,6 +958,10 @@ function renderFindings() {
         .join("");
 
       const ptsHtml = f.score_impact > 0 ? `<span class="pts-badge ltr-block">+${f.score_impact} pts</span>` : "";
+      const canSelect = currentReport.can_sanitize && f.severity !== "PASS" && f.severity !== "INFO" && !["HASH-ALLOW", "HASH-BLOCK"].includes(f.check_id);
+      const chkHtml = canSelect
+        ? `<label class="sanitize-check"><input type="checkbox" ${selectedSanitizeIds.has(f.check_id) ? "checked" : ""} onchange="toggleSanitizeFinding('${esc(f.check_id)}', this.checked)" /><span>${currentLang === "he" ? "הסר/נקה" : "Remove"}</span></label>`
+        : "";
       const srcHtml = f.source_path ? `<div><span class="src-path-badge mono ltr-block">&#128230; ${esc(f.source_path)}</span></div>` : "";
       const recHtml = recText ? `<div class="finding-rec"><strong>${esc(t("recommendation"))}</strong> <span>${esc(recText)}</span></div>` : "";
 
@@ -802,7 +982,10 @@ function renderFindings() {
                 <span class="mono ltr-block">${esc(t("check_id_lbl"))} ${esc(f.check_id)}</span>
               </div>
             </div>
-            ${ptsHtml}
+            <div style="display:flex; align-items:center; gap:8px; flex-shrink:0;">
+              ${chkHtml}
+              ${ptsHtml}
+            </div>
           </div>
           <div class="finding-desc ${descDirClass}">${esc(descText)}</div>
           ${evHtml ? `<div class="evidence-list">${evHtml}</div>` : ""}
@@ -917,12 +1100,53 @@ async function loadHashes() {
     .map((r) => `
       <tr>
         <td class="mono ltr-block" style="font-size:12px;">${esc(r.sha256)}</td>
-        <td><span class="sev-pill ${r.list_type === "block" ? "sev-CRITICAL" : "sev-PASS"}">${r.list_type.toUpperCase()}</span></td>
+        <td><span class="sev-pill ${r.list_type === "block" ? "sev-CRITICAL" : "sev-PASS"}">${r.list_type === "block" ? "BLACKLIST" : "WHITELIST"}</span></td>
         <td>${esc(r.label)}</td>
         <td class="mono ltr-block" style="font-size:12px;">${esc(r.added_at)}</td>
         <td><button class="copy-btn" style="color:var(--crit);" onclick="deleteHash('${esc(r.sha256)}')">${esc(t("delete_btn"))}</button></td>
       </tr>`)
     .join("");
+}
+
+// Drag & Drop or click file directly in Whitelist/Blacklist tab
+const hashDrop = document.getElementById("hash-file-drop");
+const hashFileInput = document.getElementById("hash-file-input");
+if (hashDrop && hashFileInput) {
+  hashDrop.addEventListener("click", () => hashFileInput.click());
+  hashDrop.addEventListener("dragover", (e) => { e.preventDefault(); hashDrop.classList.add("dragover"); });
+  hashDrop.addEventListener("dragleave", () => hashDrop.classList.remove("dragover"));
+  hashDrop.addEventListener("drop", (e) => {
+    e.preventDefault();
+    hashDrop.classList.remove("dragover");
+    if (e.dataTransfer.files && e.dataTransfer.files[0]) uploadFileToHashList(e.dataTransfer.files[0]);
+  });
+  hashFileInput.addEventListener("change", () => {
+    if (hashFileInput.files && hashFileInput.files[0]) {
+      uploadFileToHashList(hashFileInput.files[0]);
+      hashFileInput.value = "";
+    }
+  });
+}
+
+async function uploadFileToHashList(file) {
+  const msg = document.getElementById("hash-status-msg");
+  const list_type = document.getElementById("hash-type-select").value;
+  const label = document.getElementById("hash-label-input").value.trim() || file.name;
+  const fd = new FormData();
+  fd.append("file", file);
+  fd.append("list_type", list_type);
+  fd.append("label", label);
+  const res = await fetch("/api/hashes/from-file", { method: "POST", body: fd });
+  const data = await res.json();
+  if (!res.ok) {
+    msg.textContent = data.error || "Failed";
+    msg.className = "status-msg err";
+  } else {
+    msg.textContent = `✓ ${data.label} (${data.saved.slice(0, 16)}...) -> ${list_type === "block" ? "BLACKLIST" : "WHITELIST"}`;
+    msg.className = "status-msg ok";
+    document.getElementById("hash-label-input").value = "";
+    loadHashes();
+  }
 }
 
 document.getElementById("save-hash-btn").addEventListener("click", async () => {

@@ -373,13 +373,15 @@ def run_full_scan(
             bubbled_findings=recursive_findings,
         )
 
-    # Step 4: Local Hash Allowlist / Blocklist check
+    # Step 4: Local Hash Whitelist (Allowlist) / Blacklist (Blocklist) check
     allowlisted = False
     blocklisted = False
+    hash_policy = None
     hash_list_finding: Optional[Finding] = None
     if hash_lookup_fn and sha256:
         entry = hash_lookup_fn(sha256)
         if entry:
+            hash_policy = entry
             if entry.get("list_type") == "block":
                 blocklisted = True
                 hash_list_finding = Finding(
@@ -465,6 +467,7 @@ def run_full_scan(
         "verdict": verdict,
         "allowlisted": allowlisted,
         "blocklisted": blocklisted,
+        "hash_policy": hash_policy,
         "risk_score": risk_score,
         "raw_score": raw_score,
         "score_breakdown": score_breakdown,

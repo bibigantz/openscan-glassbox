@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 import datetime
+import hashlib
 import json
 import os
 import shutil
@@ -9,8 +11,9 @@ import sqlite3
 import sys
 import tempfile
 import threading
+import urllib.parse
 import webbrowser
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Flask, Response, jsonify, render_template, request
 
@@ -19,7 +22,22 @@ from scanners.html_exporter import render_standalone_html_report
 from scanners.office_scanner import OLEFILE_AVAILABLE
 from scanners.orchestrator import run_full_scan
 from scanners.pe_scanner import PEFILE_AVAILABLE
+from scanners.sanitizer import sanitize_file
 from scanners.yara_scanner import YARA_AVAILABLE, list_yara_rule_files
+
+# In-memory cache of recently scanned file bytes for interactive CDR sanitization (never written permanently to disk)
+SCAN_BYTES_CACHE: "OrderedDict[str, Tuple[str, bytes]]" = OrderedDict()
+MAX_CACHED_SCANS = 15
+MAX_CACHED_FILE_BYTES = 60 * 1024 * 1024
+
+
+def _cache_scan_bytes(scan_id: str, filename: str, raw: bytes) -> None:
+    if len(raw) > MAX_CACHED_FILE_BYTES:
+        return
+    SCAN_BYTES_CACHE[scan_id] = (filename, raw)
+    SCAN_BYTES_CACHE.move_to_end(scan_id)
+    while len(SCAN_BYTES_CACHE) > MAX_CACHED_SCANS:
+        SCAN_BYTES_CACHE.popitem(last=False)
 
 IS_FROZEN = getattr(sys, "frozen", False)
 BUNDLE_DIR = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -179,6 +197,10 @@ def api_scan():
             archive_password=archive_password,
             hash_lookup_fn=lookup_hash_policy,
         )
+        with open(tmp_path, "rb") as rf:
+            raw_bytes = rf.read()
+        _cache_scan_bytes(report["scan_id"], original_filename, raw_bytes)
+        report["can_sanitize"] = report["scan_id"] in SCAN_BYTES_CACHE
         save_scan(report)
         return jsonify(report)
     except Exception as exc:
@@ -212,7 +234,121 @@ def api_get_scan(scan_id: str):
         row = conn.execute("SELECT report_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
     if not row:
         return jsonify({"error": "Scan not found."}), 404
-    return Response(row[0], mimetype="application/json")
+    rep = json.loads(row[0])
+    # Always reflect live Whitelist/Blacklist status even on historical reports!
+    sha = (rep.get("file_info") or {}).get("sha256", "")
+    policy = lookup_hash_policy(sha)
+    _apply_policy_to_report(rep, policy)
+    rep["can_sanitize"] = scan_id in SCAN_BYTES_CACHE
+    return jsonify(rep)
+
+
+def _apply_policy_to_report(rep: Dict[str, Any], policy: Optional[Dict[str, str]]) -> None:
+    """Apply current SQLite Whitelist/Blacklist policy cleanly onto a report dict."""
+    sha = (rep.get("file_info") or {}).get("sha256", "")
+    # Remove any old HASH-ALLOW / HASH-BLOCK findings first
+    rep["findings"] = [f for f in rep.get("findings", []) if f.get("check_id") not in ("HASH-ALLOW", "HASH-BLOCK")]
+    rep["score_breakdown"] = [b for b in rep.get("score_breakdown", []) if b.get("check_id") not in ("HASH-ALLOW", "HASH-BLOCK")]
+    rep["hash_policy"] = policy
+    rep["allowlisted"] = bool(policy and policy.get("list_type") == "allow")
+    rep["blocklisted"] = bool(policy and policy.get("list_type") == "block")
+
+    if rep["blocklisted"]:
+        f_blk = {
+            "check_id": "HASH-BLOCK",
+            "engine": "Local Hash Policy",
+            "title": f"SHA256 Matched Local Blacklist: {policy.get('label', 'Blocked Hash')}",
+            "severity": "CRITICAL",
+            "category": "Hash Blacklist",
+            "description": "This file's SHA256 hash is explicitly listed in your local Blacklist.",
+            "evidence": [{"label": "SHA256", "value": sha}, {"label": "Label", "value": policy.get("label", "")}],
+            "recommendation": "Block and quarantine immediately according to your local hash policy.",
+            "score_impact": 100,
+        }
+        rep["findings"].insert(0, f_blk)
+        rep["score_breakdown"].insert(0, {"check_id": "HASH-BLOCK", "engine": "Local Hash Policy", "title": f_blk["title"], "severity": "CRITICAL", "points": 100})
+    elif rep["allowlisted"]:
+        f_alw = {
+            "check_id": "HASH-ALLOW",
+            "engine": "Local Hash Policy",
+            "title": f"SHA256 Matched Local Whitelist: {policy.get('label', 'Trusted File')}",
+            "severity": "PASS",
+            "category": "Hash Whitelist",
+            "description": "This file's SHA256 hash is explicitly trusted in your local Whitelist. Risk score is overridden to 0 while all technical findings remain visible for transparency.",
+            "evidence": [{"label": "SHA256", "value": sha}, {"label": "Label", "value": policy.get("label", "")}],
+            "recommendation": "",
+            "score_impact": 0,
+        }
+        rep["findings"].insert(0, f_alw)
+
+    # Recalculate counts & verdict
+    counts = {"CRITICAL": 0, "HIGH": 0, "MEDIUM": 0, "LOW": 0, "INFO": 0, "PASS": 0}
+    raw_score = 0
+    for f in rep["findings"]:
+        s = f.get("severity", "INFO")
+        counts[s] = counts.get(s, 0) + 1
+        raw_score += int(f.get("score_impact") or 0)
+    rep["severity_counts"] = counts
+    rep["raw_score"] = raw_score
+    if rep["allowlisted"] and not rep["blocklisted"]:
+        rep["risk_score"] = 0
+        rep["verdict"] = "CLEAN"
+    else:
+        rep["risk_score"] = min(100, raw_score)
+        if rep["blocklisted"] or counts["CRITICAL"] > 0 or rep["risk_score"] >= 60:
+            rep["verdict"] = "MALICIOUS"
+        elif counts["HIGH"] > 0 or rep["risk_score"] >= 25:
+            rep["verdict"] = "SUSPICIOUS"
+        elif counts["MEDIUM"] > 0 or counts["LOW"] > 0:
+            rep["verdict"] = "LOW RISK"
+        else:
+            rep["verdict"] = "CLEAN"
+
+
+@app.route("/api/scan/<scan_id>/refresh-policy", methods=["POST"])
+def api_refresh_policy(scan_id: str):
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute("SELECT report_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Scan not found."}), 404
+    rep = json.loads(row[0])
+    sha = (rep.get("file_info") or {}).get("sha256", "")
+    _apply_policy_to_report(rep, lookup_hash_policy(sha))
+    rep["can_sanitize"] = scan_id in SCAN_BYTES_CACHE
+    save_scan(rep)
+    return jsonify(rep)
+
+
+@app.route("/api/scan/<scan_id>/sanitize", methods=["POST"])
+def api_sanitize_scan(scan_id: str):
+    if scan_id not in SCAN_BYTES_CACHE:
+        return jsonify({"error": "Original file is no longer in RAM cache. Please re-upload the file to sanitize it."}), 404
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute("SELECT report_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Scan not found."}), 404
+
+    body = request.get_json(silent=True) or {}
+    selected_ids = body.get("selected_check_ids") or []
+    if not selected_ids:
+        return jsonify({"error": "Please select at least one finding to remove/sanitize."}), 400
+
+    filename, raw_bytes = SCAN_BYTES_CACHE[scan_id]
+    rep = json.loads(row[0])
+    try:
+        clean_bytes, clean_name, actions = sanitize_file(raw_bytes, filename, rep, selected_ids)
+        return Response(
+            clean_bytes,
+            mimetype="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{urllib.parse.quote(clean_name)}"',
+                "X-Sanitized-Filename": urllib.parse.quote(clean_name),
+                "X-Sanitized-Actions": urllib.parse.quote(json.dumps(actions, ensure_ascii=False)),
+                "Access-Control-Expose-Headers": "X-Sanitized-Filename, X-Sanitized-Actions",
+            },
+        )
+    except Exception as exc:
+        return jsonify({"error": f"Sanitization failed: {exc}"}), 500
 
 
 @app.route("/api/scan/<scan_id>", methods=["DELETE"])
@@ -273,6 +409,27 @@ def api_add_hash():
     if list_type not in ("allow", "block"):
         return jsonify({"error": "list_type must be 'allow' or 'block'."}), 400
 
+    now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(DB_PATH) as conn:
+        conn.execute(
+            "INSERT OR REPLACE INTO hash_lists (sha256, list_type, label, added_at) VALUES (?, ?, ?, ?)",
+            (sha, list_type, label, now),
+        )
+        conn.commit()
+    return jsonify({"saved": sha, "list_type": list_type, "label": label})
+
+
+@app.route("/api/hashes/from-file", methods=["POST"])
+def api_add_hash_from_file():
+    if "file" not in request.files:
+        return jsonify({"error": "No file uploaded."}), 400
+    f = request.files["file"]
+    list_type = (request.form.get("list_type") or "allow").strip().lower()
+    if list_type not in ("allow", "block"):
+        return jsonify({"error": "list_type must be 'allow' or 'block'."}), 400
+    raw = f.read()
+    sha = hashlib.sha256(raw).hexdigest().lower()
+    label = (request.form.get("label") or os.path.basename(f.filename or "Uploaded File")).strip()
     now = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     with sqlite3.connect(DB_PATH) as conn:
         conn.execute(

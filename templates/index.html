@@ -19,7 +19,7 @@
     <nav class="nav-tabs">
       <button class="nav-btn active" data-view="scanner" data-i18n="nav_scanner">סורק קבצים</button>
       <button class="nav-btn" data-view="history" data-i18n="nav_history">היסטוריה</button>
-      <button class="nav-btn" data-view="hashes" data-i18n="nav_hashes">Allowlist / Blocklist</button>
+      <button class="nav-btn" data-view="hashes" data-i18n="nav_hashes">Whitelist / Blacklist</button>
       <button class="nav-btn" data-view="rules" data-i18n="nav_rules">חוקי YARA</button>
       <button id="theme-toggle-btn" class="lang-btn" type="button" title="Toggle Light / Dark Mode">&#9728; בהיר</button>
       <button id="lang-toggle-btn" class="lang-btn" type="button">English</button>
@@ -114,6 +114,7 @@
           <div>
             <div class="verdict-title-row">
               <span id="verdict-badge" class="verdict-badge">CLEAN</span>
+              <span id="policy-banner-pill" style="display:none;"></span>
               <span id="report-filename" class="filename-heading ltr-block"></span>
             </div>
             <div id="report-subtitle" style="font-size: 13px; color: var(--text-muted);"></div>
@@ -139,8 +140,9 @@
             </div>
             <div id="identity-kv" class="kv-grid"></div>
             <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap;">
-              <button id="quick-allow-btn" class="copy-btn" type="button" style="color:var(--pass);" data-i18n="btn_add_allow">+ הוסף SHA256 ל-Allowlist</button>
-              <button id="quick-block-btn" class="copy-btn" type="button" style="color:var(--crit);" data-i18n="btn_add_block">+ הוסף SHA256 ל-Blocklist</button>
+              <button id="quick-allow-btn" class="copy-btn" type="button" style="color:var(--pass);" data-i18n="btn_add_allow">+ הוסף ל-Whitelist</button>
+              <button id="quick-block-btn" class="copy-btn" type="button" style="color:var(--crit);" data-i18n="btn_add_block">+ הוסף ל-Blacklist</button>
+              <button id="quick-remove-policy-btn" class="copy-btn" type="button" style="display:none; color:var(--med);" data-i18n="btn_remove_policy">&#10006; הסר מ-Whitelist / Blacklist</button>
             </div>
             <div style="margin-top:14px;">
               <div style="font-size:12px; color:var(--text-muted); display:flex; justify-content:space-between;">
@@ -188,6 +190,18 @@
             <div class="card-title">&#128680; <span data-i18n="card_findings">פירוט מדויק של כל הממצאים וההוכחות (Glass-Box)</span></div>
             <span id="findings-count-label" style="font-size:12px; color:var(--text-muted);"></span>
           </div>
+
+          <!-- Interactive CDR / Sanitize Bar -->
+          <div id="sanitize-bar" class="sanitize-bar" style="display:none;">
+            <div style="display:flex; align-items:center; gap:10px; flex-wrap:wrap;">
+              <strong data-i18n="san_bar_title">&#129529; הלבנת קובץ סלקטיבית (הסרת חלקים זדוניים):</strong>
+              <span id="san-selected-count" style="font-size:12.5px; color:var(--text-muted);">0 נבחרו</span>
+              <button id="san-select-all-btn" class="copy-btn" type="button" data-i18n="san_select_all">בחר הכל</button>
+              <button id="san-clear-btn" class="copy-btn" type="button" data-i18n="san_clear">נקה בחירה</button>
+            </div>
+            <button id="san-run-btn" class="btn" type="button" data-i18n="san_run_btn">&#128190; הוצא ממצאים נבחרים ושמור קובץ חדש...</button>
+          </div>
+          <div id="sanitize-result-msg" class="status-msg" style="margin-bottom:14px;"></div>
 
           <div class="filter-bar">
             <button class="filter-btn active" data-sev="FAILURES" data-i18n="flt_failures">כשלונות והתראות בלבד</button>
@@ -299,20 +313,24 @@
       </div>
     </section>
 
-    <!-- ==================== HASH ALLOWLIST / BLOCKLIST VIEW ==================== -->
+    <!-- ==================== HASH WHITELIST / BLACKLIST VIEW ==================== -->
     <section id="view-hashes" class="view-section">
       <div class="card">
         <div class="card-header">
-          <div class="card-title">&#128737; <span data-i18n="hash_add_title">הוספת SHA256 לרשימת Allowlist / Blocklist מקומית</span></div>
+          <div class="card-title">&#128737; <span data-i18n="hash_add_title">הוספה ל-Whitelist (רשימה לבנה) / Blacklist (רשימה שחורה)</span></div>
         </div>
         <div style="display:grid; grid-template-columns: 2fr 1fr 1.2fr auto; gap:10px; align-items:center;">
           <input id="hash-sha-input" class="text-input mono ltr-block" style="margin:0;" placeholder="SHA256 (64 hex chars)" />
           <select id="hash-type-select" class="text-input" style="margin:0;">
-            <option value="allow">Allowlist (מאושר / נקי)</option>
-            <option value="block">Blocklist (חסום / זדוני)</option>
+            <option value="allow">Whitelist (רשימה לבנה — מאושר)</option>
+            <option value="block">Blacklist (רשימה שחורה — חסום)</option>
           </select>
           <input id="hash-label-input" class="text-input" style="margin:0;" placeholder="תיאור (למשל: כלי פנימי חתום)" />
           <button id="save-hash-btn" class="btn" type="button" data-i18n="save_hash_btn">שמור</button>
+        </div>
+        <input type="file" id="hash-file-input" hidden />
+        <div id="hash-file-drop" class="mini-drop" data-i18n="hash_file_drop">
+          &#128196; או גרור לכאן / לחץ לבחירת קובץ — המערכת תחשב את ה-SHA256 ותוסיף אותו אוטומטית לרשימה שבחרת למעלה (Whitelist / Blacklist)
         </div>
         <div id="hash-status-msg" class="status-msg"></div>
       </div>
