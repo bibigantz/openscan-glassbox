@@ -255,6 +255,7 @@ const HE_FINDINGS = {
   "SCR-004": { desc: "הסקריפט מנסה לעקוף את מנגנון ההגנה AMSI או להשבית את Windows Defender!", rec: "זדוני — חסום מיד." },
   "SCR-007": { desc: "פקודות למחיקת גיבויי Shadow Copies — התנהגות קלאסית של תוכנת כופר (Ransomware)!", rec: "חסום ובודד מיד!" },
   "SCR-008": { desc: "זוהתה תבנית של Reverse Shell או הרצה ישירה של קוד מהרשת לתוך Shell.", rec: "זדוני — חסום מיד." },
+  "SCR-OBF": { desc: "שימוש חריג בתווי בריחה (^ ב-Batch או ` ב-PowerShell) — טכניקה קלאסית לשבירת מילים כדי לחמוק מזיהוי אנטי-וירוס.", rec: "בדוק את הסקריפט לאחר הסרת תווי הבריחה כדי לראות מה הוא מריץ בפועל." },
   "SCR-WEB-001": { desc: "קובץ HTML או תמונת SVG מכילים קוד JavaScript פעיל / תגיות script (סכנת XSS ופישינג).", rec: "אל תפתח בדפדפן עם הרשאות רגישות." },
   "SCR-JSP-001": { desc: "קובץ ה-JSP מריץ פקודות מערכת הפעלה בצד השרת — דפוס קלאסי של Webshell!", rec: "חשד חמור לפריצה — בודד מיד." },
   "SCR-YAML-001": { desc: "קובץ ה-YAML מכיל תגיות Deserialization מסוכנות שמאפשרות הרצת קוד מרוחקת (RCE).", rec: "אל תטען קובץ זה עם yaml.load לא בטוח." },
@@ -553,20 +554,20 @@ function renderReport(report) {
     })
     .join("");
 
-  // Score Breakdown
+  // Score Breakdown (clickable -> jumps straight to the exact finding card!)
   const bd = report.score_breakdown || [];
   document.getElementById("score-math-total").textContent = `${report.raw_score} → ${report.risk_score}/100`;
   const bdEl = document.getElementById("score-breakdown");
   bdEl.innerHTML = bd.length === 0
-    ? `<li class="breakdown-item" style="color:var(--pass);">${esc(t("no_risk_pts"))}</li>`
-    : bd.map((item) => `
-        <li class="breakdown-item">
+    ? `<li class="breakdown-item" style="color:var(--pass); cursor:default;">${esc(t("no_risk_pts"))}</li>`
+    : bd.map((item, idx) => `
+        <li class="breakdown-item" onclick="jumpToBreakdown(${idx})" title="${currentLang === "he" ? "לחץ כדי לקפוץ לפירוט המלא" : "Click to jump to full evidence"}">
           <div>
             <span class="sev-pill sev-${esc(item.severity)}" style="font-size:10px; padding:1px 6px;">${esc(t("sev_" + item.severity))}</span>
             <strong class="ltr-block">${esc(item.title)}</strong>
             <div style="font-size:11px; color:var(--text-muted);" class="ltr-block">${esc(item.engine)} • ${esc(item.check_id)}</div>
           </div>
-          <span class="pts-badge ltr-block">+${item.points} pts</span>
+          <span class="pts-badge ltr-block">+${item.points} pts &#8628;</span>
         </li>`).join("");
 
   // Recursive Archive Tree
@@ -766,7 +767,7 @@ function renderFindings() {
       const recHtml = recText ? `<div class="finding-rec"><strong>${esc(t("recommendation"))}</strong> <span>${esc(recText)}</span></div>` : "";
 
       return `
-        <div class="finding-card f-${esc(f.severity)}">
+        <div class="finding-card f-${esc(f.severity)}" data-check-id="${esc(f.check_id)}" data-finding-title="${esc(f.source_path ? f.title + " [" + f.source_path + "]" : f.title)}">
           <div class="finding-head">
             <div>
               <div class="finding-title">
@@ -796,6 +797,47 @@ function toggleHex(id, btn) {
   const el = document.getElementById(id);
   const open = el.classList.toggle("open");
   btn.textContent = open ? t("hide_hex") : t("show_hex");
+}
+
+function jumpToBreakdown(idx) {
+  if (!currentReport || !currentReport.score_breakdown || !currentReport.score_breakdown[idx]) return;
+  const item = currentReport.score_breakdown[idx];
+  jumpToFinding(item.check_id, item.title);
+}
+
+function jumpToFinding(checkId, fullTitle) {
+  // Ensure the target finding isn't hidden by an active severity filter or search query
+  const searchEl = document.getElementById("finding-search");
+  let target = findCardElement(checkId, fullTitle);
+  if (!target) {
+    activeSevFilter = "ALL";
+    if (searchEl) searchEl.value = "";
+    document.querySelectorAll(".filter-btn").forEach((b) => b.classList.toggle("active", b.dataset.sev === "ALL"));
+    renderFindings();
+    target = findCardElement(checkId, fullTitle);
+  }
+  if (!target) return;
+
+  target.scrollIntoView({ behavior: "smooth", block: "center" });
+  target.classList.remove("jump-highlight");
+  void target.offsetWidth; // restart CSS animation
+  target.classList.add("jump-highlight");
+
+  // Auto-open the first Hex Dump inside the jumped card if present so user sees full evidence immediately
+  const hexBtn = target.querySelector(".hex-toggle");
+  const hexPre = target.querySelector(".hex-pre");
+  if (hexBtn && hexPre && !hexPre.classList.contains("open")) {
+    hexPre.classList.add("open");
+    hexBtn.textContent = t("hide_hex");
+  }
+}
+
+function findCardElement(checkId, fullTitle) {
+  const cards = Array.from(document.querySelectorAll("#findings-list .finding-card"));
+  return (
+    cards.find((c) => c.dataset.checkId === checkId && c.dataset.findingTitle === fullTitle) ||
+    cards.find((c) => c.dataset.checkId === checkId)
+  );
 }
 
 // ==================== HISTORY ====================

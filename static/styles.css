@@ -550,6 +550,22 @@ code, pre, .mono {
   padding: 8px 12px;
   border-radius: 8px;
   font-size: 13px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, transform 0.1s;
+}
+.breakdown-item:hover {
+  border-color: var(--accent);
+  background: var(--accent-dim);
+  transform: translateY(-1px);
+}
+@keyframes findingPulse {
+  0%   { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0.75); border-color: var(--accent); }
+  50%  { box-shadow: 0 0 0 8px rgba(56, 189, 248, 0.15); border-color: var(--accent); }
+  100% { box-shadow: 0 0 0 0 rgba(56, 189, 248, 0); }
+}
+.finding-card.jump-highlight {
+  animation: findingPulse 1.4s ease-out 2;
+  border-color: var(--accent);
 }
 .pts-badge {
   font-weight: 800;
