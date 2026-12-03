@@ -47,14 +47,14 @@ const I18N = {
     card_identity: "זהות הקובץ, Hashes ומפת אנטרופיה",
     btn_add_allow: "+ הוסף ל-Whitelist",
     btn_add_block: "+ הוסף ל-Blacklist",
-    btn_remove_policy: "✖ הסר מ-Whitelist / Blacklist",
-    btn_vary_hash: "🔀 צור עותק עם תו רנדומלי (שינוי Hash)...",
-    san_bar_title: "🧹 הלבנת קובץ סלקטיבית (הסרת חלקים זדוניים):",
+    btn_remove_policy: "הסר מ-Whitelist / Blacklist",
+    btn_vary_hash: "צור עותק עם תו רנדומלי (שינוי Hash)",
+    san_bar_title: "הלבנת קובץ סלקטיבית (הסרת חלקים זדוניים)",
     san_select_all: "בחר הכל",
     san_clear: "נקה בחירה",
-    san_run_btn: "💾 הוצא ממצאים נבחרים ושמור קובץ חדש...",
-    san_ablation_btn: "📂 צור קובץ נפרד לכל ממצא + שינוי Hash בתיקייה...",
-    hash_file_drop: "📄 או גרור לכאן / לחץ לבחירת קובץ — המערכת תחשב את ה-SHA256 ותוסיף אותו אוטומטית לרשימה שבחרת למעלה (Whitelist / Blacklist)",
+    san_run_btn: "הוצא ממצאים נבחרים ושמור קובץ חדש",
+    san_ablation_btn: "צור קובץ נפרד לכל ממצא + שינוי Hash בתיקייה",
+    hash_file_drop: "או גרור לכאן / לחץ לבחירת קובץ — המערכת תחשב את ה-SHA256 ותוסיף אותו אוטומטית לרשימה שבחרת למעלה",
     entropy_map_lbl: "מפת אנטרופיה לפי מקטעים (אדום >= 7.2 = דחוס / מוצפן / ארוז)",
     card_score_math: "חישוב ניקוד שקוף (על מה ירד ציון?)",
     card_tree: "עץ סריקה רקורסיבית בתוך הארכיון (בזיכרון בלבד)",
@@ -151,14 +151,14 @@ const I18N = {
     card_identity: "File Identity, Hashes & Entropy Profile",
     btn_add_allow: "+ Add to Whitelist",
     btn_add_block: "+ Add to Blacklist",
-    btn_remove_policy: "✖ Remove from Whitelist / Blacklist",
-    btn_vary_hash: "🔀 Save Copy With 1 Random Char (New Hash)...",
-    san_bar_title: "🧹 Selective File Sanitization (Remove Malicious Parts):",
+    btn_remove_policy: "Remove from Whitelist / Blacklist",
+    btn_vary_hash: "Save Copy With 1 Random Char (New Hash)",
+    san_bar_title: "Selective File Sanitization",
     san_select_all: "Select All",
     san_clear: "Clear",
-    san_run_btn: "💾 Remove Selected & Save Clean File...",
-    san_ablation_btn: "📂 Save 1 File Per Finding + New Hash to Folder...",
-    hash_file_drop: "📄 Or drop / click to choose a file — SHA256 will be calculated and added automatically to the list selected above (Whitelist / Blacklist)",
+    san_run_btn: "Remove Selected & Save Clean File",
+    san_ablation_btn: "Save 1 File Per Finding + New Hash to Folder",
+    hash_file_drop: "Or drop / click to choose a file — SHA256 will be calculated and added automatically to the list selected above",
     entropy_map_lbl: "Chunked Entropy Map (Red >= 7.2 = Packed / Encrypted)",
     card_score_math: "Transparent Score Breakdown (Why this score?)",
     card_tree: "Recursive Archive Scan Tree (In-Memory Only)",
@@ -580,7 +580,7 @@ function renderReport(report) {
   const circ = 2 * Math.PI * 42;
   const arc = document.getElementById("score-arc");
   arc.style.strokeDashoffset = circ - (score / 100) * circ;
-  arc.style.stroke = score >= 60 ? "#ef4444" : score >= 25 ? "#f97316" : score > 0 ? "#eab308" : "#22c55e";
+  arc.style.stroke = score >= 60 ? "#ff453a" : score >= 25 ? "#ff9f0a" : score > 0 ? "#ffd60a" : "#30d158";
 
   // Severity Pills
   const sevOrder = ["CRITICAL", "HIGH", "MEDIUM", "LOW", "INFO", "PASS"];
@@ -611,7 +611,7 @@ function renderReport(report) {
   document.getElementById("entropy-bars").innerHTML = (ent.profile || [])
     .map((b) => {
       const pct = Math.max(4, Math.round((b.entropy / 8) * 100));
-      const color = b.entropy >= 7.2 ? "#ef4444" : b.entropy >= 6.2 ? "#f97316" : "#38bdf8";
+      const color = b.entropy >= 7.2 ? "#ff453a" : b.entropy >= 6.2 ? "#ff9f0a" : "#0a84ff";
       return `<div class="e-bar" style="height:${pct}%; background:${color};" title="Offset ${b.offset_hex}: Entropy ${b.entropy.toFixed(2)}"></div>`;
     })
     .join("");
