@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import hashlib
 import io
 import os
+import random
 import re
+import string
 import zipfile
 from typing import Any, Dict, List, Set, Tuple
 
@@ -328,3 +331,73 @@ def sanitize_file(
         actions.append("Saved sanitized copy with cleaned filename (no mutable payload bytes matched selected rules)")
 
     return out, clean_name, actions
+
+
+def vary_hash_safely(data: bytes, filename: str, true_type: str) -> Tuple[bytes, str, str, str, str]:
+    """
+    Create a format-valid copy of a file with a single harmless random character/comment
+    in a structurally appropriate location so its SHA256 changes cleanly (for testing whether
+    a detection is hash-based vs. content-based without introducing structural anomalies).
+
+    Returns: (new_bytes, suggested_filename, old_sha256, new_sha256, action_description)
+    """
+    old_sha = hashlib.sha256(data).hexdigest()
+    ch = random.choice(string.ascii_lowercase + string.digits)
+    base, ext = os.path.splitext(filename)
+    low_ext = ext.lower()
+    out_name = f"{base}_newhash{ext}"
+
+    # 1. ZIP / OOXML / ODF / JAR / APK / WHL / NUPKG: set 1-byte valid ZIP EOCD archive comment
+    if true_type == "zip":
+        try:
+            buf = io.BytesIO(data)
+            with zipfile.ZipFile(buf, "a") as zf:
+                zf.comment = (zf.comment or b"") + ch.encode("ascii")
+            new_data = buf.getvalue()
+            return new_data, out_name, old_sha, hashlib.sha256(new_data).hexdigest(), f"Added 1-byte valid ZIP archive comment ('{ch}')"
+        except Exception:
+            pass
+
+    # 2. PDF: insert valid PDF comment '%<ch>\n' right before %%EOF (preserves valid PDF & avoids trailing-EOF polyglot alert)
+    if true_type == "pdf":
+        eof_pos = data.rfind(b"%%EOF")
+        if eof_pos != -1:
+            new_data = data[:eof_pos] + f"%{ch}\n".encode("ascii") + data[eof_pos:]
+            return new_data, out_name, old_sha, hashlib.sha256(new_data).hexdigest(), f"Inserted 1-char valid PDF comment ('%{ch}') before %%EOF"
+
+    # 3. JSON: trailing space after root JSON object/array (100% RFC 8259 valid)
+    if true_type == "json" or low_ext == ".json":
+        new_data = data + b" "
+        if hashlib.sha256(new_data).hexdigest() == old_sha:
+            new_data = data + b"\n"
+        return new_data, out_name, old_sha, hashlib.sha256(new_data).hexdigest(), "Appended harmless trailing whitespace (valid JSON)"
+
+    # 4. XML / HTML / SVG / POM: valid XML comment at end
+    if true_type in ("xml", "html", "svg") or low_ext in (".xml", ".html", ".htm", ".svg", ".pom"):
+        new_data = data + f"\n<!-- {ch} -->".encode("utf-8")
+        return new_data, out_name, old_sha, hashlib.sha256(new_data).hexdigest(), f"Appended valid XML/HTML comment ('<!-- {ch} -->')"
+
+    # 5. Scripts / Source / Plain Text / YAML / CSS / MD
+    if true_type in ("text", "shebang_script", "jsp") or low_ext in (
+        ".txt", ".md", ".ps1", ".bat", ".cmd", ".py", ".js", ".ts", ".cs", ".java", ".sh", ".yaml", ".yml", ".css", ".ini", ".cfg", ".log",
+    ):
+        is_u16 = data.startswith((b"\xff\xfe", b"\xfe\xff"))
+        if low_ext in (".bat", ".cmd"):
+            suffix = f"\r\nREM {ch}\r\n"
+        elif low_ext in (".js", ".ts", ".cs", ".java"):
+            suffix = f"\n// {ch}\n"
+        elif low_ext == ".css":
+            suffix = f"\n/* {ch} */\n"
+        elif low_ext in (".ps1", ".py", ".sh", ".yaml", ".yml"):
+            suffix = f"\n# {ch}\n"
+        else:
+            suffix = f"\n{ch}\n"
+        new_data = data + suffix.encode("utf-16le" if is_u16 else "utf-8")
+        return new_data, out_name, old_sha, hashlib.sha256(new_data).hexdigest(), f"Appended harmless 1-char comment/character ('{ch}') at end of file"
+
+    # 6. Binary fallback (1 trailing null/char byte; note for PE that modifying any byte invalidates Authenticode signature)
+    new_data = data + ch.encode("ascii")
+    note = f"Appended 1 benign byte ('{ch}') at EOF"
+    if true_type == "pe":
+        note += " (Note: modifying any byte of a signed PE invalidates its Authenticode signature)"
+    return new_data, out_name, old_sha, hashlib.sha256(new_data).hexdigest(), note

@@ -48,6 +48,7 @@ const I18N = {
     btn_add_allow: "+ הוסף ל-Whitelist",
     btn_add_block: "+ הוסף ל-Blacklist",
     btn_remove_policy: "✖ הסר מ-Whitelist / Blacklist",
+    btn_vary_hash: "🔀 צור עותק עם תו רנדומלי (שינוי Hash)...",
     san_bar_title: "🧹 הלבנת קובץ סלקטיבית (הסרת חלקים זדוניים):",
     san_select_all: "בחר הכל",
     san_clear: "נקה בחירה",
@@ -150,6 +151,7 @@ const I18N = {
     btn_add_allow: "+ Add to Whitelist",
     btn_add_block: "+ Add to Blacklist",
     btn_remove_policy: "✖ Remove from Whitelist / Blacklist",
+    btn_vary_hash: "🔀 Save Copy With 1 Random Char (New Hash)...",
     san_bar_title: "🧹 Selective File Sanitization (Remove Malicious Parts):",
     san_select_all: "Select All",
     san_clear: "Clear",
@@ -544,13 +546,17 @@ function renderReport(report) {
     qs.innerHTML = `<strong>${esc(t("verdict_" + vKey))}:</strong> ${esc(qsFn(failCount))}`;
   }
 
-  // Show/hide Selective Sanitize Bar
+  // Show/hide Selective Sanitize Bar & Vary-Hash button
   const sanBar = document.getElementById("sanitize-bar");
   const selectable = (report.findings || []).filter((f) => !["PASS", "INFO", "HASH-ALLOW", "HASH-BLOCK"].includes(f.severity) && !["HASH-ALLOW", "HASH-BLOCK"].includes(f.check_id));
   if (sanBar) {
     sanBar.style.display = (report.can_sanitize && selectable.length > 0) ? "flex" : "none";
     updateSanitizeCount();
   }
+  const vhBtn = document.getElementById("vary-hash-btn");
+  const vhMsg = document.getElementById("vary-hash-msg");
+  if (vhBtn) vhBtn.style.display = report.can_sanitize ? "inline-block" : "none";
+  if (vhMsg) { vhMsg.className = "status-msg"; vhMsg.textContent = ""; }
 
   // Verdict Banner
   document.getElementById("verdict-banner").className = `verdict-banner v-${vKey}`;
@@ -877,6 +883,55 @@ function triggerBlobDownload(blob, filename) {
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 3000);
 }
+
+// ==================== VARY HASH (1 RANDOM BENIGN CHAR) ====================
+document.getElementById("vary-hash-btn").addEventListener("click", async () => {
+  const msg = document.getElementById("vary-hash-msg");
+  msg.className = "status-msg";
+  if (!currentReport) return;
+
+  try {
+    const res = await fetch(`/api/scan/${encodeURIComponent(currentReport.scan_id)}/vary-hash`, { method: "POST" });
+    if (!res.ok) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || "Failed to generate new-hash copy");
+    }
+
+    const blob = await res.blob();
+    const outName = decodeURIComponent(res.headers.get("X-Sanitized-Filename") || "newhash_file");
+    const oldSha = res.headers.get("X-Old-Sha256") || "";
+    const newSha = res.headers.get("X-New-Sha256") || "";
+    const action = decodeURIComponent(res.headers.get("X-Sanitized-Actions") || "");
+
+    let savedWhere = outName;
+    if (window.showSaveFilePicker) {
+      try {
+        const handle = await window.showSaveFilePicker({ suggestedName: outName });
+        const writable = await handle.createWritable();
+        await writable.write(blob);
+        await writable.close();
+        savedWhere = handle.name || outName;
+      } catch (pickerErr) {
+        if (pickerErr && pickerErr.name === "AbortError") {
+          msg.textContent = currentLang === "he" ? "השמירה בוטלה." : "Save cancelled.";
+          msg.className = "status-msg err";
+          return;
+        }
+        triggerBlobDownload(blob, outName);
+      }
+    } else {
+      triggerBlobDownload(blob, outName);
+    }
+
+    msg.textContent = currentLang === "he"
+      ? `✓ נשמר (${savedWhere})! ${action} | SHA256 חדש: ${newSha.slice(0, 16)}... (ישן: ${oldSha.slice(0, 16)}...)`
+      : `✓ Saved (${savedWhere})! ${action} | New SHA256: ${newSha.slice(0, 16)}... (Old: ${oldSha.slice(0, 16)}...)`;
+    msg.className = "status-msg ok";
+  } catch (err) {
+    msg.textContent = "Error: " + err.message;
+    msg.className = "status-msg err";
+  }
+});
 
 // Findings Filter & Render
 document.querySelectorAll(".filter-btn").forEach((btn) => {

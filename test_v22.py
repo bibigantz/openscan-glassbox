@@ -99,7 +99,26 @@ def main():
     print("[OK] Private Key redacted -> verdict:", r_key_clean["verdict"])
     assert r_key_clean["verdict"] == "CLEAN"
 
-    print("\nALL V2.2 SANITIZER & WHITELIST TESTS PASSED!")
+    # 8. Safe 1-char hash variation across PDF, DOCX, JSON, SVG, TXT -> zero new alerts!
+    docx_clean = make_zip({"[Content_Types].xml": "<Types/>", "word/document.xml": "<w:document/>"})
+    for fn, raw in [
+        ("clean.pdf", b"%PDF-1.7\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF"),
+        ("clean.docx", docx_clean),
+        ("clean.json", b'{"ok": true}'),
+        ("clean.svg", b'<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>'),
+        ("clean.txt", b"hello world\n"),
+    ]:
+        r = client.post("/api/scan", data={"file": (io.BytesIO(raw), fn)}).get_json()
+        vh = client.post(f"/api/scan/{r['scan_id']}/vary-hash")
+        assert vh.status_code == 200
+        assert vh.headers["X-Old-Sha256"] != vh.headers["X-New-Sha256"]
+        new_fn = urllib.parse.unquote(vh.headers["X-Sanitized-Filename"])
+        act = urllib.parse.unquote(vh.headers["X-Sanitized-Actions"])
+        r2 = client.post("/api/scan", data={"file": (io.BytesIO(vh.data), new_fn)}).get_json()
+        print(f"[OK] Vary-Hash {fn:12s} -> {r2['verdict']:6s} score={r2['risk_score']} | {act}")
+        assert r2["verdict"] == "CLEAN"
+
+    print("\nALL V2.2 SANITIZER, WHITELIST & VARY-HASH TESTS PASSED!")
 
 
 if __name__ == "__main__":

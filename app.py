@@ -22,7 +22,7 @@ from scanners.html_exporter import render_standalone_html_report
 from scanners.office_scanner import OLEFILE_AVAILABLE
 from scanners.orchestrator import run_full_scan
 from scanners.pe_scanner import PEFILE_AVAILABLE
-from scanners.sanitizer import sanitize_file
+from scanners.sanitizer import sanitize_file, vary_hash_safely
 from scanners.yara_scanner import YARA_AVAILABLE, list_yara_rule_files
 
 # In-memory cache of recently scanned file bytes for interactive CDR sanitization (never written permanently to disk)
@@ -349,6 +349,36 @@ def api_sanitize_scan(scan_id: str):
         )
     except Exception as exc:
         return jsonify({"error": f"Sanitization failed: {exc}"}), 500
+
+
+@app.route("/api/scan/<scan_id>/vary-hash", methods=["POST"])
+def api_vary_hash(scan_id: str):
+    if scan_id not in SCAN_BYTES_CACHE:
+        return jsonify({"error": "Original file is no longer in RAM cache. Please re-upload the file first."}), 404
+    with sqlite3.connect(DB_PATH) as conn:
+        row = conn.execute("SELECT report_json FROM scans WHERE scan_id = ?", (scan_id,)).fetchone()
+    if not row:
+        return jsonify({"error": "Scan not found."}), 404
+
+    filename, raw_bytes = SCAN_BYTES_CACHE[scan_id]
+    rep = json.loads(row[0])
+    true_type = (rep.get("file_info") or {}).get("true_type", "unknown")
+    try:
+        new_bytes, out_name, old_sha, new_sha, action_desc = vary_hash_safely(raw_bytes, filename, true_type)
+        return Response(
+            new_bytes,
+            mimetype="application/octet-stream",
+            headers={
+                "Content-Disposition": f'attachment; filename="{urllib.parse.quote(out_name)}"',
+                "X-Sanitized-Filename": urllib.parse.quote(out_name),
+                "X-Old-Sha256": old_sha,
+                "X-New-Sha256": new_sha,
+                "X-Sanitized-Actions": urllib.parse.quote(action_desc),
+                "Access-Control-Expose-Headers": "X-Sanitized-Filename, X-Old-Sha256, X-New-Sha256, X-Sanitized-Actions",
+            },
+        )
+    except Exception as exc:
+        return jsonify({"error": f"Hash variation failed: {exc}"}), 500
 
 
 @app.route("/api/scan/<scan_id>", methods=["DELETE"])
