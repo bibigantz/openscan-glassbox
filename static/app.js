@@ -420,7 +420,8 @@ folderInput.addEventListener("change", () => {
 });
 
 async function uploadAndScanBatch(files) {
-  errorBanner.style.display = "none";
+  errorBanner.className = "status-msg";
+  errorBanner.textContent = "";
   loader.classList.add("active");
   batchReports = [];
   const progWrap = document.getElementById("batch-progress-wrap");
@@ -462,7 +463,7 @@ async function uploadAndScanBatch(files) {
     }
   } catch (err) {
     errorBanner.textContent = "Error: " + err.message;
-    errorBanner.style.display = "block";
+    errorBanner.className = "status-msg err";
   } finally {
     loader.classList.remove("active");
   }

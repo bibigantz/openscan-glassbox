@@ -846,5 +846,6 @@ textarea.code-input { min-height: 170px; resize: vertical; }
   margin-top: 10px;
   display: none;
 }
+.status-msg:empty { display: none !important; }
 .status-msg.ok { display: block; background: var(--pass-bg); color: var(--pass); }
 .status-msg.err { display: block; background: var(--crit-bg); color: var(--crit); }
